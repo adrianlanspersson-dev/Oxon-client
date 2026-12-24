@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "auktion",
+  "version": "1.0.0",
+  "name": "Oxon Client",
+  "environment": "client",
+  "entrypoints": { "client": ["se.auktion.AuktionMod"] },
+  "depends": { "fabricloader": ">=0.19.3", "minecraft": "~26.2", "java": ">=25", "fabric-api": "*" }
+}
