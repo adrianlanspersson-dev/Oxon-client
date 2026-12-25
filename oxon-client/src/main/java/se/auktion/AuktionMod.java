@@ -34,13 +34,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public class AuktionMod implements ClientModInitializer {
-    // Change these two if the server's messages look different
-    static final Pattern IN = Pattern.compile("^(\\S+) paid you \\$([\\d.,]+[KMBkmb]?)");
-    static final Pattern OUT = Pattern.compile("^You paid (\\S+) \\$([\\d.,]+[KMBkmb]?)");
 
     final Path file = FabricLoader.getInstance().getConfigDir().resolve("auktion.txt");
     final Giveaway giveaway = new Giveaway(FabricLoader.getInstance().getConfigDir().resolve("oxon-giveaway.properties"));
@@ -51,6 +46,11 @@ public class AuktionMod implements ClientModInitializer {
     final Map<String, Double> bids = new LinkedHashMap<>();
     double earned, spent, highest;
     String leader, result = "";
+    double minBid;
+    // For finding the server's wording if a payment is not counted
+    String unread = "", lastLine = "";
+    boolean lastOverlay;
+    long lastTime;
     Item selected = Items.DIAMOND;
     // Per player this session: [0] = received, [1] = sent
     final Map<String, double[]> players = new LinkedHashMap<>();
@@ -99,30 +99,40 @@ public class AuktionMod implements ClientModInitializer {
         });
 
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
-            if (overlay) return;
-            String text = message.getString();
-            Matcher in = IN.matcher(text), out = OUT.matcher(text);
-            if (in.find()) {
-                double amount = number(in.group(2));
+            // Also reads the action bar. Players cannot write there.
+            String text = Money.clean(message.getString());
+            Money.Payment payment = Money.read(text);
+            if (payment == null) {
+                if (!overlay && text.contains("$") && !text.startsWith("[Oxon]")) unread = text;
+                return;
+            }
+            // The same payment in both chat and action bar only counts once
+            long now = System.currentTimeMillis();
+            if (text.equals(lastLine) && overlay != lastOverlay && now - lastTime < 1000) return;
+            lastLine = text;
+            lastOverlay = overlay;
+            lastTime = now;
+            String name = payment.name();
+            double amount = payment.amount();
+            if (payment.received()) {
                 earned += amount;
                 int tier = effects.tier(amount);
                 if (effects.is("on") && tier >= 0) {
-                    effects.start(tier, amount, "+$" + format(amount) + " from " + in.group(1));
+                    effects.start(tier, amount, "+$" + format(amount) + " from " + name);
                 }
-                players.computeIfAbsent(in.group(1), n -> new double[2])[0] += amount;
+                players.computeIfAbsent(name, n -> new double[2])[0] += amount;
                 save();
                 if (running && System.currentTimeMillis() < endsAt) {
                     // Payments from the same player add up. On a tie the latest wins.
-                    double total = bids.merge(in.group(1), amount, Double::sum);
-                    if (total >= highest) {
+                    double total = bids.merge(name, amount, Double::sum);
+                    if (total >= highest && total >= minBid) {
                         highest = total;
-                        leader = in.group(1);
+                        leader = name;
                     }
                 }
-            } else if (out.find()) {
-                double amount = number(out.group(2));
+            } else {
                 spent += amount;
-                players.computeIfAbsent(out.group(1), n -> new double[2])[1] += amount;
+                players.computeIfAbsent(name, n -> new double[2])[1] += amount;
                 save();
             }
         });
@@ -438,7 +448,7 @@ public class AuktionMod implements ClientModInitializer {
                 search.setResponder(this::search);
                 addRenderableWidget(search);
 
-                int rows = Math.max(1, (height - 134) / 22);
+                int rows = Math.max(1, (height - 156) / 22);
                 for (int i = 0; i < rows * 2; i++) {
                     int index = i;
                     slots.add(add("", x + (i % 2) * 152, 54 + (i / 2) * 22, 148, () -> {
@@ -447,6 +457,17 @@ public class AuktionMod implements ClientModInitializer {
                 }
                 add("<", x, height - 74, 40, () -> turn(-1));
                 add(">", x + 260, height - 74, 40, () -> turn(1));
+                EditBox min = new EditBox(font, x + 100, height - 96, 200, 18, Component.literal("Minimum bid"));
+                min.setHint(Component.literal("e.g. 500k (empty = none)"));
+                if (minBid > 0) min.setValue(String.valueOf((long) minBid));
+                min.setResponder(value -> {
+                    try {
+                        minBid = value.isBlank() ? 0 : Math.max(0, Money.amount(value.trim()));
+                    } catch (RuntimeException e) {
+                        // Not a number yet, keep the old minimum
+                    }
+                });
+                addRenderableWidget(min);
                 addRenderableWidget(new TimeBar(x, height - 50, 148));
                 add("Start auction", x + 152, height - 50, 148, () -> { start(); rebuildWidgets(); });
                 search("");
@@ -556,6 +577,9 @@ public class AuktionMod implements ClientModInitializer {
                 }
             } else if (tab == 0) {
                 graphics.centeredText(font, "Warn on /pay from (e.g. 500k, 0 = off):", mid, 130, 0xFFAAAAAA);
+                if (!unread.isEmpty()) {
+                    graphics.centeredText(font, "Not counted: " + font.plainSubstrByWidth(unread, 240), mid, 190, 0xFF888888);
+                }
                 graphics.centeredText(font, "EARNED", mid - 101, 41, 0xFFAAAAAA);
                 graphics.centeredText(font, "$" + format(earned), mid - 101, 55, 0xFF55FF55);
                 graphics.centeredText(font, "SPENT", mid, 41, 0xFFAAAAAA);
@@ -566,7 +590,7 @@ public class AuktionMod implements ClientModInitializer {
             } else if (running) {
                 graphics.item(new ItemStack(selected), mid - 8, 36);
                 graphics.centeredText(font, itemName() + " - " + secondsLeft() + "s left", mid, 58, 0xFFFFFF55);
-                graphics.centeredText(font, leader == null ? "No bids yet"
+                graphics.centeredText(font, leader == null ? "No bids yet" + (minBid > 0 ? " (min $" + format(minBid) + ")" : "")
                         : "Leader: " + leader + " $" + format(highest), mid, 72, 0xFFFFFFFF);
                 graphics.centeredText(font, "Players bid with /pay. Refund the losers!", mid, 90, 0xFFAAAAAA);
             } else {
@@ -576,6 +600,7 @@ public class AuktionMod implements ClientModInitializer {
                         graphics.item(new ItemStack(found.get(n)), slots.get(i).getX() + 2, slots.get(i).getY() + 2);
                     }
                 }
+                graphics.text(font, "Minimum bid:", mid - 150, height - 91, 0xFFAAAAAA);
                 graphics.centeredText(font, "Selected: " + itemName(), mid, height - 72, 0xFF55FFFF);
                 graphics.centeredText(font, result, mid, height - 61, 0xFFFFFF55);
             }
