@@ -14,6 +14,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractSliderButton;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.ConfirmScreen;
@@ -27,6 +28,9 @@ import net.minecraft.world.item.Items;
 import net.minecraft.util.Util;
 
 import java.io.IOException;
+import java.util.regex.Pattern;
+import java.util.regex.Matcher;
+import java.text.Normalizer;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -48,7 +52,11 @@ public class AuktionMod implements ClientModInitializer {
     String leader, result = "";
     double minBid;
     // For finding the server's wording if a payment is not counted
-    String unread = "", lastLine = "";
+    String unread = "";
+    Money.Payment last;
+    double lastTax;
+    // Set by /sell. The next line that is only money is the sale.
+    long sellUntil;
     boolean lastOverlay;
     long lastTime;
     Item selected = Items.DIAMOND;
@@ -103,13 +111,32 @@ public class AuktionMod implements ClientModInitializer {
             String text = Money.clean(message.getString());
             Money.Payment payment = Money.read(text);
             if (payment == null) {
-                if (!overlay && text.contains("$") && !text.startsWith("[Oxon]")) unread = text;
+                double sold = Money.sale(text);
+                if (sold > 0 && System.currentTimeMillis() < sellUntil) {
+                    sellUntil = 0; // once per /sell, even if it shows in both chat and action bar
+                    earned += sold;
+                    int tier = effects.tier(sold);
+                    if (effects.is("on") && tier >= 0) effects.start(tier, sold, "+$" + format(sold) + " sold");
+                    save();
+                    return;
+                }
+                if ((text.contains("$") || text.toLowerCase().contains("paid")) && !text.startsWith("[Oxon]")) unread = text;
                 return;
             }
             // The same payment in both chat and action bar only counts once
             long now = System.currentTimeMillis();
-            if (text.equals(lastLine) && overlay != lastOverlay && now - lastTime < 1000) return;
-            lastLine = text;
+            if (last != null && overlay != lastOverlay && now - lastTime < 1000 && payment.received() == last.received()
+                    && payment.name().equals(last.name()) && payment.amount() == last.amount()) {
+                // Only the chat line shows the tax, so add it if the other one came first
+                if (payment.tax() > lastTax) {
+                    spent += payment.tax() - lastTax;
+                    lastTax = payment.tax();
+                    save();
+                }
+                return;
+            }
+            last = payment;
+            lastTax = payment.tax();
             lastOverlay = overlay;
             lastTime = now;
             String name = payment.name();
@@ -131,8 +158,8 @@ public class AuktionMod implements ClientModInitializer {
                     }
                 }
             } else {
-                spent += amount;
-                players.computeIfAbsent(name, n -> new double[2])[1] += amount;
+                spent += amount + payment.tax();
+                if (!name.isEmpty()) players.computeIfAbsent(name, n -> new double[2])[1] += amount + payment.tax();
                 save();
             }
         });
@@ -141,6 +168,8 @@ public class AuktionMod implements ClientModInitializer {
         ClientSendMessageEvents.ALLOW_COMMAND.register(command -> {
             if (approved) return true;
             String[] parts = command.trim().split("\\s+");
+            // Five minutes, so there is time to fill the sell menu
+            if (parts[0].equalsIgnoreCase("sell")) sellUntil = System.currentTimeMillis() + 300_000;
             if (limit == 0 || parts.length != 3 || !parts[0].equalsIgnoreCase("pay")) return true;
             double amount;
             try {
@@ -178,6 +207,14 @@ public class AuktionMod implements ClientModInitializer {
     static void card(GuiGraphicsExtractor graphics, int x, int y, int w, int h, int accent) {
         graphics.fill(x, y, x + w, y + h, 0xC0181826);
         graphics.fill(x, y, x + w, y + 2, accent);
+        frame(graphics, x, y, w, h, 0x30FFFFFF);
+    }
+
+    static void frame(GuiGraphicsExtractor graphics, int x, int y, int w, int h, int color) {
+        graphics.fill(x, y, x + w, y + 1, color);
+        graphics.fill(x, y + h - 1, x + w, y + h, color);
+        graphics.fill(x, y + 1, x + 1, y + h - 1, color);
+        graphics.fill(x + w - 1, y + 1, x + w, y + h - 1, color);
     }
 
     long secondsLeft() {
@@ -249,6 +286,10 @@ public class AuktionMod implements ClientModInitializer {
     class AmountBar extends AbstractSliderButton {
         final int tier;
 
+        double at() {
+            return value;
+        }
+
         AmountBar(int tier, int x, int y, int w) {
             super(x, y, w, 20, amountText(tier, effects.minimum(tier)), position(effects.minimum(tier)));
             this.tier = tier;
@@ -266,6 +307,10 @@ public class AuktionMod implements ClientModInitializer {
     }
 
     class TimeBar extends AbstractSliderButton {
+        double at() {
+            return value;
+        }
+
         TimeBar(int x, int y, int w) {
             super(x, y, w, 20, timeText(seconds), (seconds - 10) / 170.0);
         }
@@ -528,17 +573,66 @@ public class AuktionMod implements ClientModInitializer {
             return false;
         }
 
+        // Draws our own flat style on top of the normal grey buttons and sliders
+        void paintWidgets(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
+            for (var child : children()) {
+                if (!(child instanceof AbstractWidget widget) || !widget.visible) continue;
+                boolean slider = widget instanceof AbstractSliderButton;
+                if (!slider && !(widget instanceof Button)) continue;
+                int x = widget.getX(), y = widget.getY(), w = widget.getWidth(), h = widget.getHeight();
+                boolean hover = widget.isFocused()
+                        || (mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + h);
+                String label = widget.getMessage().getString();
+                boolean openTab = y == 8 && !widget.active;
+                int back = hover ? 0xFF343456 : 0xFF222238;
+                int edge = hover ? 0xFFFFD700 : 0xFF3C3C5C;
+                int ink = 0xFFE8E8F0;
+                if (openTab) {
+                    back = edge = 0xFFFFD700;
+                    ink = 0xFF14141F;
+                } else if (label.startsWith("Start") || label.startsWith("Connect")) {
+                    back = hover ? 0xFF2E9E57 : 0xFF227A43;
+                } else if (label.startsWith("Reset") || label.startsWith("Cancel") || label.startsWith("Stop")) {
+                    back = hover ? 0xFFB04048 : 0xFF86303A;
+                }
+                int slot = slots.indexOf(widget);
+                if (slot >= 0) {
+                    int n = page * slots.size() + slot;
+                    if (n < found.size() && found.get(n) == selected) edge = 0xFFFFD700;
+                }
+                graphics.fill(x, y, x + w, y + h, back);
+                if (slider) {
+                    double at = widget instanceof AmountBar bar ? bar.at() : widget instanceof TimeBar time ? time.at() : 0;
+                    int knob = x + (int) (at * (w - 4));
+                    graphics.fill(x, y, knob + 2, y + h, 0x60FFD700);
+                    graphics.fill(knob, y, knob + 4, y + h, 0xFFFFD700);
+                }
+                frame(graphics, x, y, w, h, edge);
+                if (label.endsWith(": ON")) graphics.fill(x + 1, y + 1, x + 4, y + h - 1, 0xFF55FF55);
+                if (label.endsWith(": OFF")) graphics.fill(x + 1, y + 1, x + 4, y + h - 1, 0xFFFF5555);
+                // Item buttons keep room for the icon on the left
+                int icon = slot >= 0 ? 18 : 0;
+                String shown = font.plainSubstrByWidth(label, w - icon - 4);
+                graphics.centeredText(font, shown, x + icon + (w - icon) / 2, y + (h - 8) / 2, ink);
+            }
+        }
+
         @Override
         public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
             int mid = width / 2;
             int left = mid - 158;
-            graphics.fillGradient(left, 1, left + 316, height - 2, 0xEE1B1B33, 0xEE0B0B14);
-            graphics.fill(left, 1, left + 316, 3, 0xFFFFD700);
-            graphics.fill(left, height - 4, left + 316, height - 2, 0xFFFFD700);
-            graphics.fill(left, 1, left + 2, height - 2, 0x80FFD700);
-            graphics.fill(left + 314, 1, left + 316, height - 2, 0x80FFD700);
-            // Gold line under the open tab
-            graphics.fill(mid - 150 + tab * 50, 29, mid - 150 + tab * 50 + 49, 31, 0xFFFFD700);
+            // Soft shadow, panel, darker tab bar and footer
+            graphics.fill(left - 3, 0, left + 319, height, 0x60000000);
+            graphics.fillGradient(left, 1, left + 316, height - 2, 0xF2161625, 0xF20A0A12);
+            graphics.fill(left, 1, left + 316, 31, 0xFF0E0E19);
+            graphics.fill(left, height - 29, left + 316, height - 2, 0xFF0E0E19);
+            graphics.fill(left, 31, left + 316, 32, 0x50FFD700);
+            graphics.fill(left, height - 30, left + 316, height - 29, 0x50FFD700);
+            frame(graphics, left, 1, 316, height - 3, 0xA0FFD700);
+            if (left > 90) {
+                graphics.text(font, "OXON CLIENT", 8, 10, 0xFFFFD700);
+                graphics.fill(8, 21, 8 + font.width("OXON CLIENT"), 22, 0x80FFD700);
+            }
             if (tab == 0) {
                 card(graphics, mid - 150, 34, 98, 38, 0xFF55FF55);
                 card(graphics, mid - 49, 34, 98, 38, 0xFFFF5555);
@@ -551,6 +645,8 @@ public class AuktionMod implements ClientModInitializer {
                 card(graphics, mid - 130, 127, 260, 37, 0xFF9146FF);
             }
             super.extractRenderState(graphics, mouseX, mouseY, delta);
+            paintWidgets(graphics, mouseX, mouseY);
+            graphics.text(font, "v6", 4, height - 12, 0xFFAAAAAA);
             if (tab == 4) {
                 String song = spotify.song.isEmpty() ? "No song" : font.plainSubstrByWidth(spotify.song, 290);
                 graphics.centeredText(font, song, mid, 89, 0xFF1DB954);
@@ -605,6 +701,79 @@ public class AuktionMod implements ClientModInitializer {
                 graphics.centeredText(font, result, mid, height - 61, 0xFFFFFF55);
             }
             effects.draw(graphics);
+        }
+    }
+
+    /** Reads payment messages. Only whole lines count, so chat like "Bob: Al paid you $5" is ignored. */
+    static class Money {
+        record Payment(boolean received, String name, double amount, double tax) {}
+
+        private static final String NAME = "(?<name>\\.?\\w{1,16})";
+        // Whatever stands between the words and the digits: $, a space, or a special money symbol
+        private static final String SYMBOL = "[^0-9A-Za-z]{0,4}";
+        private static final String NUMBER = "\\d[\\d,]*(?:\\.\\d+)? ?(?:[kmbtKMBT](?![A-Za-z]))?";
+        private static final String AMOUNT = SYMBOL + "(?<amount>" + NUMBER + ")";
+        // A rank like [VIP] or a few symbols may stand in front. Player chat has more than that.
+        private static final String PREFIX = "(?:\\[[^\\]:]{1,16}\\] ?|[^\\p{L}\\p{N}:._$\\[<]{1,4} ?)?";
+        private static final Pattern[] RECEIVED = {
+                line(NAME + " (?:has )?paid you " + AMOUNT),
+                line("you were paid " + AMOUNT + " by " + NAME),
+                line("you (?:have )?received " + AMOUNT + " from " + NAME)
+        };
+        private static final Pattern SENT = line("you (?:have )?paid " + NAME + " " + AMOUNT
+                + "(?: \\(\\+" + SYMBOL + "(?<tax>" + NUMBER + ") tax\\))?");
+        // Auction house or shop: "You bought 64 Stone for $ 1.2K". The item can be any words.
+        private static final Pattern BOUGHT = line("you (?:have )?bought .{1,80}? for " + AMOUNT
+                + "(?: \\(\\+" + SYMBOL + "(?<tax>" + NUMBER + ") tax\\))?");
+        // After /sell the message is only the money, like "$ 1.2K" or "+$ 64"
+        private static final Pattern SALE = Pattern.compile("^\\+? ?[^0-9A-Za-z+ ]{1,3} ?\\+?(?<amount>" + " ?" + NUMBER + ")$");
+        // Some servers write with small capital letters; these are the ones for a to z
+        private static final String SMALL = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ";
+
+        private static Pattern line(String body) {
+            return Pattern.compile("^" + PREFIX + body + "[.!]?$", Pattern.CASE_INSENSITIVE);
+        }
+
+        /** Removes color codes, fancy letters and double spaces. */
+        static String clean(String text) {
+            String plain = Normalizer.normalize(text.replaceAll("§.", ""), Normalizer.Form.NFKC);
+            StringBuilder out = new StringBuilder();
+            for (char c : plain.toCharArray()) {
+                int i = SMALL.indexOf(c);
+                out.append(i >= 0 ? (char) ('a' + i) : c == 'ꞯ' ? 'q' : c);
+            }
+            return out.toString().replaceAll("\\s+", " ").trim();
+        }
+
+        /** Returns null if the line is not a payment. */
+        static Payment read(String text) {
+            String line = clean(text);
+            for (Pattern pattern : RECEIVED) {
+                Matcher m = pattern.matcher(line);
+                if (m.matches()) return new Payment(true, m.group("name"), amount(m.group("amount")), 0);
+            }
+            Matcher m = SENT.matcher(line);
+            if (m.matches()) return new Payment(false, m.group("name"), amount(m.group("amount")), tax(m));
+            m = BOUGHT.matcher(line);
+            // A purchase has no player name
+            return m.matches() ? new Payment(false, "", amount(m.group("amount")), tax(m)) : null;
+        }
+
+        /** The money in a /sell message, or 0 if the line is something else. */
+        static double sale(String text) {
+            Matcher m = SALE.matcher(clean(text));
+            return m.matches() ? amount(m.group("amount")) : 0;
+        }
+
+        private static double tax(Matcher m) {
+            return m.group("tax") == null ? 0 : amount(m.group("tax"));
+        }
+
+        static double amount(String s) {
+            s = s.replace(",", "").replace(" ", "").toLowerCase();
+            int unit = "kmbt".indexOf(s.charAt(s.length() - 1));
+            if (unit >= 0) s = s.substring(0, s.length() - 1);
+            return Double.parseDouble(s) * Math.pow(1000, unit + 1);
         }
     }
 }
