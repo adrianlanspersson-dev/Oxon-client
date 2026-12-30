@@ -73,7 +73,9 @@ public class AuktionMod implements ClientModInitializer {
     String leader, result = "";
     double minBid;
     // For finding the server's wording if a payment is not counted
-    String unread = "";
+    String day = "";                 // the date today's numbers belong to
+    double dayEarned, daySpent;      // what the totals were when that day began
+    final java.util.Set<String> missed = new java.util.HashSet<>();
     Money.Payment last;
     double lastTax;
     // Set by /sell. Lines that are only money count as sales while this lasts.
@@ -128,12 +130,14 @@ public class AuktionMod implements ClientModInitializer {
                 }));
             }
             Sfx.tick();
+            todayProfit();
             if (running && System.currentTimeMillis() >= endsAt) finish();
         });
 
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
             // Also reads the action bar. Players cannot write there.
             String text = Money.clean(message.getString());
+            todayProfit(); // start a new day before anything is counted
             Money.Payment payment = Money.read(text);
             if (payment == null) {
                 double sold = Money.sale(text);
@@ -151,7 +155,7 @@ public class AuktionMod implements ClientModInitializer {
                     save();
                     return;
                 }
-                if ((text.contains("$") || text.toLowerCase().contains("paid")) && !text.startsWith("[Oxon]")) unread = text;
+                missedMoney(text);
                 return;
             }
             // The same payment in both chat and action bar only counts once
@@ -176,11 +180,11 @@ public class AuktionMod implements ClientModInitializer {
                 earned += amount;
                 int tier = effects.tier(amount);
                 if (effects.is("on") && tier >= 0) {
-                    effects.start(tier, amount, "+$" + format(amount) + " from " + name);
+                    effects.start(tier, amount, "+$" + format(amount) + (name.isEmpty() ? "" : " from " + name));
                 }
-                players.computeIfAbsent(name, n -> new double[2])[0] += amount;
+                if (!name.isEmpty()) players.computeIfAbsent(name, n -> new double[2])[0] += amount;
                 save();
-                if (running && System.currentTimeMillis() < endsAt) {
+                if (!name.isEmpty() && running && System.currentTimeMillis() < endsAt) {
                     // Every payment is its own bid, they don't add up. On a tie the latest wins.
                     if (amount >= highest && amount >= minBid) {
                         highest = amount;
@@ -199,7 +203,8 @@ public class AuktionMod implements ClientModInitializer {
             if (approved) return true;
             String[] parts = command.trim().split("\\s+");
             // Five minutes, so there is time to fill the sell menu
-            if (parts[0].equalsIgnoreCase("sell")) sellUntil = System.currentTimeMillis() + 300_000;
+            if (parts[0].equalsIgnoreCase("sell") || parts[0].equalsIgnoreCase("order")
+                    || parts[0].equalsIgnoreCase("orders")) sellUntil = System.currentTimeMillis() + 300_000;
             if (limit == 0 || parts.length != 3 || !parts[0].equalsIgnoreCase("pay")) return true;
             double amount;
             try {
@@ -218,6 +223,9 @@ public class AuktionMod implements ClientModInitializer {
             if (Minecraft.getInstance().gui.screen() instanceof MoveScreen) return;
             effects.draw(graphics);
             var font = Minecraft.getInstance().font;
+            if (effects.is("todaybox")) {
+                hud.draw(graphics, font, Hud.MONEY, Items.EMERALD, todayText(), todayProfit() < 0 ? 0xFFFF7078 : 0xFF6EF09A);
+            }
             if (running) {
                 String text = secondsLeft() + "s  " + (leader == null ? "No bids" : leader + " $" + format(highest));
                 hud.draw(graphics, font, Hud.AUCTION, selected, text, 0xFFFFD700);
@@ -398,6 +406,36 @@ public class AuktionMod implements ClientModInitializer {
         }
     }
 
+    /** Money gained minus money lost since midnight. */
+    double todayProfit() {
+        String today = java.time.LocalDate.now().toString();
+        if (!today.equals(day)) {
+            day = today;
+            dayEarned = earned;
+            daySpent = spent;
+            save();
+        }
+        return (earned - dayEarned) - (spent - daySpent);
+    }
+
+    String todayText() {
+        double profit = todayProfit();
+        return "Today: " + (profit < 0 ? "-$" : "+$") + format(Math.abs(profit));
+    }
+
+    /** Writes money messages the mod did not understand to a file, so they can be added later. */
+    void missedMoney(String text) {
+        // Lines with a colon are player chat, those are never money for you
+        if (!text.contains("$") || text.contains(":") || text.startsWith("[Oxon]") || missed.size() >= 100) return;
+        if (!missed.add(text.replaceAll("\\d", "#"))) return; // one example of each kind
+        try {
+            Files.writeString(file.resolveSibling("oxon-missed.txt"), text + "\n",
+                    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+    }
+
     static void card(GuiGraphicsExtractor graphics, int x, int y, int w, int h, int accent) {
         graphics.fill(x, y, x + w, y + h, 0xC0181826);
         graphics.fill(x, y, x + w, y + 2, accent);
@@ -536,6 +574,9 @@ public class AuktionMod implements ClientModInitializer {
             earned = Double.parseDouble(lines[0]);
             spent = Double.parseDouble(lines[1]);
             limit = Double.parseDouble(lines[2]);
+            day = lines[3].trim();
+            dayEarned = Double.parseDouble(lines[4]);
+            daySpent = Double.parseDouble(lines[5]);
         } catch (IOException | RuntimeException e) {
             // No saved file yet
         }
@@ -543,7 +584,7 @@ public class AuktionMod implements ClientModInitializer {
 
     void save() {
         try {
-            Files.writeString(file, earned + "\n" + spent + "\n" + limit);
+            Files.writeString(file, earned + "\n" + spent + "\n" + limit + "\n" + day + "\n" + dayEarned + "\n" + daySpent);
         } catch (IOException e) {
             e.printStackTrace();
         }
@@ -552,8 +593,20 @@ public class AuktionMod implements ClientModInitializer {
     class Menu extends Screen {
         final List<Item> found = new ArrayList<>();
         final List<Button> slots = new ArrayList<>();
+        final List<Button> tabs = new ArrayList<>();
+        final Map<String, ItemStack> faces = new LinkedHashMap<>();
+        final long opened = System.currentTimeMillis();
         int page;
-        boolean wasRunning;
+        boolean wasRunning, sureReset;
+        ItemStack me;
+        String myName = "Player";
+        boolean sidebar;          // wide screens get the tabs on the left
+        int cx, top, bottom;      // middle of the content, top and bottom of the window
+
+        private static final String[] TABS = {"Money", "Auction", "History", "Giveaway"};
+        private static final String[] SUBTITLES = {"Money effects and warnings", "Run an item auction",
+                "Who paid you and who you paid", "Live chat giveaways"};
+        private static final int[] ACCENT = {0xFF4ADE80, 0xFFFFC83D, 0xFF5BB8FF, 0xFFC084FC};
 
         Menu() {
             super(Component.literal("Oxon Client"));
@@ -564,21 +617,49 @@ public class AuktionMod implements ClientModInitializer {
                     .bounds(x, y, w, 20).build());
         }
 
+        private static ItemStack icon(int which) {
+            return new ItemStack(which == 0 ? Items.EMERALD : which == 1 ? Items.GOLD_INGOT
+                    : which == 2 ? Items.BOOK : Items.FIREWORK_ROCKET);
+        }
+
         @Override
         protected void init() {
             slots.clear();
+            tabs.clear();
             wasRunning = running;
-            int x = width / 2 - 150;
-            String[] tabs = {"Money", "Auction", "History", "Giveaway"};
-            for (int i = 0; i < tabs.length; i++) {
+            sidebar = width >= 424;
+            cx = sidebar ? width / 2 + 50 : width / 2;
+            int size = Math.min(height, 276);
+            top = (height - size) / 2;
+            bottom = top + size;
+            int x = cx - 150;
+            for (int i = 0; i < TABS.length; i++) {
                 int t = i;
-                add(tabs[i], x + i * 75, 8, 74, () -> { tab = t; rebuildWidgets(); }).active = tab != t;
+                Button button = addRenderableWidget(Button.builder(Component.literal(TABS[i]), b -> { tab = t; rebuildWidgets(); })
+                        .bounds(sidebar ? cx - 254 : x + i * 75, sidebar ? top + 42 + i * 30 : top + 6,
+                                sidebar ? 92 : 74, sidebar ? 26 : 22).build());
+                button.active = tab != t;
+                tabs.add(button);
             }
-            add("Close", x, height - 26, 300, this::onClose);
+            add("Close", x, bottom - 26, 300, this::onClose);
+            var player = Minecraft.getInstance().player;
+            if (player != null) myName = player.getName().getString();
+            me = RaceScreen.head(myName);
+            if (sidebar) {
+                // Two clicks, so the totals can't be cleared by accident
+                addRenderableWidget(Button.builder(Component.literal(sureReset ? "Reset: sure?" : "Reset totals"), b -> {
+                    if (sureReset) {
+                        earned = spent = dayEarned = daySpent = 0;
+                        save();
+                    }
+                    sureReset = !sureReset;
+                    rebuildWidgets();
+                }).bounds(cx - 254, bottom - 20, 92, 15).build());
+            }
 
             if (tab == 0) {
-                toggle("Big money effects", "on", x, 34, 148);
-                EditBox warn = new EditBox(font, x + 222, 35, 78, 18, Component.literal("Warn on /pay from"));
+                toggle("Big money effects", "on", x, top + 36, 148);
+                EditBox warn = new EditBox(font, x + 222, top + 37, 78, 18, Component.literal("Warn on /pay from"));
                 warn.setHint(Component.literal("0 = off"));
                 warn.setValue(String.valueOf((long) limit));
                 warn.setResponder(text -> {
@@ -594,84 +675,86 @@ public class AuktionMod implements ClientModInitializer {
                 });
                 addRenderableWidget(warn);
                 for (int tier = 0; tier < 3; tier++) {
-                    addRenderableWidget(new AmountBar(tier, x, 58 + tier * 22, 300));
+                    addRenderableWidget(new AmountBar(tier, x, top + 60 + tier * 22, 300));
                 }
-                add("Power: " + Effects.POWER[effects.power()], x, 124, 148, () -> {
+                add("Power: " + Effects.POWER[effects.power()], x, top + 127, 148, () -> {
                     effects.set("power", (effects.power() + 1) % Effects.POWER.length);
                     rebuildWidgets();
                 });
-                add("Duration: " + effects.seconds() + " sec", x + 152, 124, 148, () -> {
+                add("Duration: " + effects.seconds() + " sec", x + 152, top + 127, 148, () -> {
                     effects.set("seconds", effects.seconds() >= 10 ? 3 : effects.seconds() + 1);
                     rebuildWidgets();
                 });
-                toggle("Confetti", "confetti", x, 146, 98);
-                toggle("Fireworks", "fireworks", x + 101, 146, 98);
-                toggle("Gold rain", "gold", x + 202, 146, 98);
-                toggle("Flash", "flash", x, 168, 148);
-                toggle("Sound", "sound", x + 152, 168, 148);
+                toggle("Confetti", "confetti", x, top + 149, 98);
+                toggle("Fireworks", "fireworks", x + 101, top + 149, 98);
+                toggle("Gold rain", "gold", x + 202, top + 149, 98);
+                toggle("Flash", "flash", x, top + 170, 70);
+                toggle("Sound", "sound", x + 73, top + 170, 70);
+                toggle("Today box", "todaybox", x + 146, top + 170, 100);
+                add("Move", x + 249, top + 170, 51, () -> minecraft.gui.setScreen(new MoveScreen(hud, todayText())));
                 String[] tests = {"Test BIG", "Test MEGA", "Test LEGEND"};
                 for (int i = 0; i < 3; i++) {
                     int tier = i;
-                    add(tests[i], x + i * 101, height - 50, 98, () -> {
+                    add(tests[i], x + i * 101, bottom - 50, 98, () -> {
                         double amount = effects.testAmount(tier);
                         effects.start(tier, amount, "+$" + format(amount) + " from TestPlayer");
                     });
                 }
             } else if (tab == 3) {
-                field("twitch", "Twitch channel", x, 34, 50);
-                field("video", "YouTube live video ID", x, 54, 50);
-                EditBox key = new EditBox(font, x, 74, 300, 18, Component.literal("YouTube API key"));
+                field("twitch", "Twitch channel", x, top + 36, 50);
+                field("video", "YouTube live video ID", x, top + 56, 50);
+                EditBox key = new EditBox(font, x, top + 76, 300, 18, Component.literal("YouTube API key"));
                 key.setMaxLength(100);
                 // The saved key is never shown, so it can't leak on stream
                 key.setHint(Component.literal(giveaway.get("apikey").isEmpty()
                         ? "YouTube API key" : "API key saved (paste to replace)"));
                 key.setResponder(text -> { if (!text.isBlank()) giveaway.set("apikey", text); });
                 addRenderableWidget(key);
-                field("word", "Code word (chat: word + IGN)", x, 94, 50);
-                add("Game: " + Giveaway.GAMES[giveaway.game()], x + 50, height - 74, 200, () -> {
+                field("word", "Code word (chat: word + IGN)", x, top + 96, 50);
+                add("Game: " + Giveaway.GAMES[giveaway.game()], x + 50, bottom - 74, 200, () -> {
                     giveaway.set("game", String.valueOf((giveaway.game() + 1) % Giveaway.GAMES.length));
                     rebuildWidgets();
                 });
-                add("Winners: " + giveaway.winners(), x, height - 50, 98, () -> {
+                add("Winners: " + giveaway.winners(), x, bottom - 50, 98, () -> {
                     giveaway.set("winners", String.valueOf(giveaway.winners() % 10 + 1));
                     rebuildWidgets();
                 });
-                add(giveaway.open ? "Stop entries" : "Start giveaway", x + 101, height - 50, 98, () -> {
+                add(giveaway.open ? "Stop entries" : "Start giveaway", x + 101, bottom - 50, 98, () -> {
                     if (giveaway.open) giveaway.stop(); else giveaway.start();
                     rebuildWidgets();
                 });
-                add("Start the show!", x + 202, height - 50, 98, () -> {
+                add("Start the show!", x + 202, bottom - 50, 98, () -> {
                     if (giveaway.entries.isEmpty()) return;
                     int winners = giveaway.winners();
                     minecraft.gui.setScreen(new RaceScreen(giveaway.race(), winners, giveaway.game()));
                 });
             } else if (tab == 2) {
-                add("<", x, height - 50, 40, () -> historyPage--);
-                add(">", x + 260, height - 50, 40, () -> historyPage++);
-                add("Reset history", x + 76, height - 50, 148, () -> { players.clear(); save(); });
+                add("<", x, bottom - 50, 40, () -> historyPage--);
+                add(">", x + 260, bottom - 50, 40, () -> historyPage++);
+                add("Reset history", x + 76, bottom - 50, 148, () -> { players.clear(); save(); });
             } else if (running) {
-                add("Move popup", x + 76, 110, 148, () -> minecraft.gui.setScreen(new MoveScreen(hud)));
-                add("End now", x, height - 50, 148, () -> { finish(); rebuildWidgets(); });
-                add("Cancel auction", x + 152, height - 50, 148, () -> {
+                add("Move popup", x + 76, top + 132, 148, () -> minecraft.gui.setScreen(new MoveScreen(hud, todayText())));
+                add("End now", x, bottom - 50, 148, () -> { finish(); rebuildWidgets(); });
+                add("Cancel auction", x + 152, bottom - 50, 148, () -> {
                     running = false;
                     rebuildWidgets();
                 });
             } else {
-                EditBox search = new EditBox(font, x, 32, 300, 18, Component.literal("Search"));
+                EditBox search = new EditBox(font, x, top + 34, 300, 18, Component.literal("Search"));
                 search.setHint(Component.literal("Search item or block..."));
                 search.setResponder(this::search);
                 addRenderableWidget(search);
 
-                int rows = Math.max(1, (height - 178) / 22);
+                int rows = Math.max(1, (bottom - top - 178) / 22);
                 for (int i = 0; i < rows * 2; i++) {
                     int index = i;
-                    slots.add(add("", x + (i % 2) * 152, 54 + (i / 2) * 22, 148, () -> {
+                    slots.add(add("", x + (i % 2) * 152, top + 56 + (i / 2) * 22, 148, () -> {
                         selected = found.get(page * slots.size() + index);
                     }));
                 }
-                add("<", x, height - 74, 40, () -> turn(-1));
-                add(">", x + 260, height - 74, 40, () -> turn(1));
-                EditBox min = new EditBox(font, x + 100, height - 96, 200, 18, Component.literal("Minimum bid"));
+                add("<", x, bottom - 74, 40, () -> turn(-1));
+                add(">", x + 260, bottom - 74, 40, () -> turn(1));
+                EditBox min = new EditBox(font, x + 100, bottom - 96, 200, 18, Component.literal("Minimum bid"));
                 min.setHint(Component.literal("e.g. 500k (empty = none)"));
                 if (minBid > 0) min.setValue(String.valueOf((long) minBid));
                 min.setResponder(value -> {
@@ -682,9 +765,9 @@ public class AuktionMod implements ClientModInitializer {
                     }
                 });
                 addRenderableWidget(min);
-                add("Move popup", x + 100, 54 + rows * 22, 100, () -> minecraft.gui.setScreen(new MoveScreen(hud)));
-                addRenderableWidget(new TimeBar(x, height - 50, 148));
-                add("Start auction", x + 152, height - 50, 148, () -> { start(); rebuildWidgets(); });
+                add("Move popup", x + 100, top + 56 + rows * 22, 100, () -> minecraft.gui.setScreen(new MoveScreen(hud, todayText())));
+                addRenderableWidget(new TimeBar(x, bottom - 50, 148));
+                add("Start auction", x + 152, bottom - 50, 148, () -> { start(); rebuildWidgets(); });
                 search("");
             }
         }
@@ -743,71 +826,243 @@ public class AuktionMod implements ClientModInitializer {
             return false;
         }
 
-        // Draws our own flat style on top of the normal grey buttons and sliders
+        // ------------------------------------------------------ Drawing
+
+        /** A box with soft corners. */
+        private void round(GuiGraphicsExtractor graphics, int x, int y, int w, int h, int color) {
+            graphics.fill(x + 2, y, x + w - 2, y + 1, color);
+            graphics.fill(x + 1, y + 1, x + w - 1, y + 2, color);
+            graphics.fill(x, y + 2, x + w, y + h - 2, color);
+            graphics.fill(x + 1, y + h - 2, x + w - 1, y + h - 1, color);
+            graphics.fill(x + 2, y + h - 1, x + w - 2, y + h, color);
+        }
+
+        private void pill(GuiGraphicsExtractor graphics, int x, int y, int w, int h, int edge, int upper, int lower) {
+            round(graphics, x, y, w, h, edge);
+            graphics.fillGradient(x + 1, y + 2, x + w - 1, y + h - 2, upper, lower);
+            graphics.fill(x + 2, y + 1, x + w - 2, y + 2, upper);
+            graphics.fill(x + 2, y + h - 2, x + w - 2, y + h - 1, lower);
+        }
+
+        private static int soft(int color, int alpha) {
+            return (alpha << 24) | (color & 0xFFFFFF);
+        }
+
+        /** Replaces the look of the grey Minecraft buttons and sliders. They still work as before. */
         void paintWidgets(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
+            int accent = ACCENT[tab];
             for (var child : children()) {
                 if (!(child instanceof AbstractWidget widget) || !widget.visible) continue;
+                int x = widget.getX(), y = widget.getY(), w = widget.getWidth(), h = widget.getHeight();
+                boolean hover = mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + h;
+                if (widget instanceof EditBox) { // recolor the border, keep the text
+                    frame(graphics, x + 1, y + 1, w - 2, h - 2, widget.isFocused() ? accent : hover ? 0xFF7A7AA0 : 0xFF3A3A5A);
+                    continue;
+                }
                 boolean slider = widget instanceof AbstractSliderButton;
                 if (!slider && !(widget instanceof Button)) continue;
-                int x = widget.getX(), y = widget.getY(), w = widget.getWidth(), h = widget.getHeight();
-                boolean hover = widget.isFocused()
-                        || (mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + h);
                 String label = widget.getMessage().getString();
-                boolean openTab = y == 8 && !widget.active;
-                int back = hover ? 0xFF343456 : 0xFF222238;
-                int edge = hover ? 0xFFFFD700 : 0xFF3C3C5C;
-                int ink = 0xFFE8E8F0;
-                if (openTab) {
-                    back = edge = 0xFFFFD700;
-                    ink = 0xFF14141F;
-                } else if (label.startsWith("Start") || label.startsWith("Connect")) {
-                    back = hover ? 0xFF2E9E57 : 0xFF227A43;
+                int which = tabs.indexOf(widget);
+                if (which >= 0) {
+                    paintTab(graphics, which, x, y, w, h, hover);
+                    continue;
+                }
+                if (slider) {
+                    paintSlider(graphics, widget, x, y, w, h, hover, accent);
+                    continue;
+                }
+                if (label.endsWith(": ON") || label.endsWith(": OFF")) {
+                    paintSwitch(graphics, label, x, y, w, h, hover);
+                    continue;
+                }
+                int edge = hover ? accent : 0xFF35355A;
+                int upper = hover ? 0xFF3A3A62 : 0xFF2A2A46, lower = hover ? 0xFF2A2A48 : 0xFF1D1D32;
+                if (label.startsWith("Start")) {
+                    edge = hover ? 0xFFB8FFD0 : 0xFF3FD07A;
+                    upper = hover ? 0xFF34B866 : 0xFF279152;
+                    lower = hover ? 0xFF238A4B : 0xFF196438;
                 } else if (label.startsWith("Reset") || label.startsWith("Cancel") || label.startsWith("Stop")) {
-                    back = hover ? 0xFFB04048 : 0xFF86303A;
+                    edge = hover ? 0xFFFFB0B0 : 0xFFD0505C;
+                    upper = hover ? 0xFFC04650 : 0xFF8E2F3A;
+                    lower = hover ? 0xFF8A2E38 : 0xFF611E27;
                 }
                 int slot = slots.indexOf(widget);
                 if (slot >= 0) {
                     int n = page * slots.size() + slot;
-                    if (n < found.size() && found.get(n) == selected) edge = 0xFFFFD700;
+                    if (n < found.size() && found.get(n) == selected) {
+                        edge = accent;
+                        upper = 0xFF4A3E18;
+                        lower = 0xFF2E260E;
+                    }
                 }
-                graphics.fill(x, y, x + w, y + h, back);
-                if (slider) {
-                    double at = widget instanceof AmountBar bar ? bar.at() : widget instanceof TimeBar time ? time.at() : 0;
-                    int knob = x + (int) (at * (w - 4));
-                    graphics.fill(x, y, knob + 2, y + h, 0x60FFD700);
-                    graphics.fill(knob, y, knob + 4, y + h, 0xFFFFD700);
-                }
-                frame(graphics, x, y, w, h, edge);
-                if (label.endsWith(": ON")) graphics.fill(x + 1, y + 1, x + 4, y + h - 1, 0xFF55FF55);
-                if (label.endsWith(": OFF")) graphics.fill(x + 1, y + 1, x + 4, y + h - 1, 0xFFFF5555);
-                // Item buttons keep room for the icon on the left
-                int icon = slot >= 0 ? 18 : 0;
-                String shown = font.plainSubstrByWidth(label, w - icon - 4);
-                graphics.centeredText(font, shown, x + icon + (w - icon) / 2, y + (h - 8) / 2, ink);
+                pill(graphics, x, y, w, h, edge, upper, lower);
+                if (hover) graphics.fill(x + 3, y + 2, x + w - 3, y + 3, 0x50FFFFFF);
+                if (label.startsWith("Test")) graphics.fill(x + 6, y + h - 3, x + w - 6, y + h - 2,
+                        label.endsWith("LEGEND") ? 0xFFFF55FF : label.endsWith("MEGA") ? 0xFFFFC83D : 0xFF4ADE80);
+                int room = slot >= 0 ? 18 : 0; // item buttons keep room for the icon
+                String shown = font.plainSubstrByWidth(label, w - room - 6);
+                graphics.centeredText(font, shown, x + room + (w - room) / 2, y + (h - 8) / 2, 0xFFF0F0FA);
             }
         }
 
-        final Map<String, ItemStack> faces = new LinkedHashMap<>();
+        private void paintTab(GuiGraphicsExtractor graphics, int which, int x, int y, int w, int h, boolean hover) {
+            int accent = ACCENT[which];
+            boolean open = tab == which;
+            pill(graphics, x, y, w, h, open ? accent : hover ? soft(accent, 0x90) : 0xFF2A2A46,
+                    open ? 0xFF2C2C4C : hover ? 0xFF25253F : 0xFF17172A, open ? 0xFF22223A : 0xFF131322);
+            if (sidebar) {
+                if (open) graphics.fill(x + 1, y + 4, x + 4, y + h - 4, accent);
+                graphics.item(icon(which), x + 8, y + (h - 16) / 2);
+                graphics.text(font, TABS[which], x + 30, y + (h - 8) / 2, open ? 0xFFFFFFFF : 0xFFA0A0BC);
+            } else {
+                if (open) graphics.fill(x + 6, y + h - 3, x + w - 6, y + h - 1, accent);
+                graphics.centeredText(font, TABS[which], x + w / 2, y + (h - 8) / 2, open ? 0xFFFFFFFF : 0xFFA0A0BC);
+            }
+        }
 
-        void drawGiveaway(GuiGraphicsExtractor graphics, int mid) {
+        private void paintSwitch(GuiGraphicsExtractor graphics, String label, int x, int y, int w, int h, boolean hover) {
+            boolean on = label.endsWith(": ON");
+            String name = label.substring(0, label.lastIndexOf(':'));
+            pill(graphics, x, y, w, h, hover ? ACCENT[tab] : 0xFF35355A, 0xFF232340, 0xFF1A1A30);
+            graphics.text(font, font.plainSubstrByWidth(name, w - 32), x + 6, y + (h - 8) / 2, on ? 0xFFF0F0FA : 0xFF8A8AA6);
+            int sx = x + w - 25, sy = y + 5;
+            round(graphics, sx, sy, 20, 10, on ? 0xFF2FBF6A : 0xFF4A4A66);
+            round(graphics, on ? sx + 11 : sx + 1, sy + 1, 8, 8, on ? 0xFFFFFFFF : 0xFFB8B8CC);
+        }
+
+        private void paintSlider(GuiGraphicsExtractor graphics, AbstractWidget widget, int x, int y, int w, int h,
+                                 boolean hover, int accent) {
+            double at = widget instanceof AmountBar bar ? bar.at() : widget instanceof TimeBar time ? time.at() : 0;
+            pill(graphics, x, y, w, h, hover ? accent : 0xFF35355A, 0xFF232340, 0xFF1A1A30);
+            int filled = (int) (at * (w - 8));
+            graphics.fill(x + 4, y + h - 5, x + w - 4, y + h - 3, 0xFF3A3A5C);
+            graphics.fill(x + 4, y + h - 5, x + 4 + filled, y + h - 3, accent);
+            round(graphics, x + 1 + filled, y + h - 8, 7, 7, 0xFFFFFFFF);
+            String shown = font.plainSubstrByWidth(widget.getMessage().getString(), w - 8);
+            graphics.centeredText(font, shown, x + w / 2, y + 3, 0xFFF0F0FA);
+        }
+
+        /** The window behind everything: colored header, sidebar, footer and drifting sparkles. */
+        private void paintWindow(GuiGraphicsExtractor graphics) {
+            long now = System.currentTimeMillis();
+            int accent = ACCENT[tab];
+            int left = sidebar ? cx - 262 : cx - 158, right = cx + 158, w = right - left;
+            int h = bottom - top;
+            round(graphics, left - 4, top - 2, w + 8, h + 4, 0x50000000);
+            round(graphics, left, top, w, h, soft(accent, 0xC0));
+            round(graphics, left + 1, top + 1, w - 2, h - 2, 0xFA10101D);
+            graphics.fillGradient(left + 2, top + 2, right - 2, top + 70, soft(accent, 0x34), soft(accent, 0));
+            for (int i = 0; i < 18; i++) {
+                int x = left + 4 + Math.floorMod(i * 97 + (int) (Math.sin(now / 900.0 + i) * 9), w - 8);
+                int y = bottom - 4 - (int) Math.floorMod(now / (40 + i % 5 * 9) + i * 53, (long) h - 8);
+                graphics.fill(x, y, x + 1, y + 1, soft(accent, 0x70));
+            }
+            int sweep = left + 4 + (int) (now / 12 % (w + 200)) - 100;
+            for (int i = 0; i < 40; i++) {
+                int x = sweep + i;
+                if (x > left + 3 && x < right - 4) graphics.fill(x, top + 1, x + 1, top + 3, soft(accent, 0xFF - Math.abs(20 - i) * 12));
+            }
+            graphics.fill(left + 2, bottom - 29, right - 2, bottom - 28, soft(accent, 0x50));
+            if (sidebar) {
+                graphics.fill(left + 1, top + 2, left + 104, bottom - 2, 0xC00A0A14);
+                graphics.fill(left + 104, top + 2, left + 105, bottom - 2, soft(accent, 0x50));
+                graphics.item(new ItemStack(Items.NETHER_STAR), left + 8, top + 10);
+                graphics.text(font, "OXON", left + 30, top + 10, 0xFFFFD700);
+                graphics.text(font, "CLIENT", left + 30, top + 20, 0xFFB0B0C8);
+                graphics.text(font, "v15", left + 100 - font.width("v15"), top + 20, 0xFF6A6A88);
+                graphics.fill(left + 8, top + 34, left + 97, top + 35, soft(accent, 0x60));
+                profile(graphics, left + 8, top + 164, accent);
+                // Page title
+                graphics.item(icon(tab), cx - 150, top + 9);
+                graphics.text(font, TABS[tab].toUpperCase(), cx - 128, top + 9, 0xFFFFFFFF);
+                graphics.text(font, SUBTITLES[tab], cx - 128, top + 20, soft(accent, 0xFF));
+                graphics.fill(cx - 150, top + 31, cx + 150, top + 32, soft(accent, 0x50));
+            } else {
+                graphics.fill(left + 2, top + 30, right - 2, top + 31, soft(accent, 0x50));
+            }
+        }
+
+        /** 2500000 becomes 2.5M, so big numbers fit in the sidebar. */
+        private static String shortMoney(double value) {
+            String sign = value < 0 ? "-" : "";
+            double v = Math.abs(value);
+            String[] units = {"", "K", "M", "B", "T"};
+            int unit = 0;
+            while (v >= 999.95 && unit < units.length - 1) {
+                v /= 1000;
+                unit++;
+            }
+            String number = unit == 0 || v >= 100 ? String.valueOf(Math.round(v))
+                    : String.valueOf(Math.round(v * 10) / 10.0).replace(".0", "");
+            return sign + "$" + number + units[unit];
+        }
+
+        /** Your head, name and money totals in the lower part of the sidebar. */
+        private void profile(GuiGraphicsExtractor graphics, int x, int y, int accent) {
+            int w = 90, h = bottom - 23 - y;
+            if (h < 44) return;
+            round(graphics, x, y, w, h, soft(accent, 0x70));
+            round(graphics, x + 1, y + 1, w - 2, h - 2, 0xFF141426);
+            graphics.item(me, x + 4, y + 4);
+            graphics.text(font, font.plainSubstrByWidth(myName, w - 26), x + 23, y + 8, 0xFFFFFFFF);
+            graphics.fill(x + 5, y + 23, x + w - 5, y + 24, 0xFF2C2C48);
+            double profit = todayProfit(), total = earned - spent;
+            int color = profit < 0 ? 0xFFFF7078 : 0xFF6EF09A;
+            graphics.centeredText(font, "TODAY", x + w / 2, y + 27, 0xFF8A8AA6);
+            String text = (profit > 0 ? "+" : "") + shortMoney(profit);
+            boolean large = h >= 80 && font.width(text) * 1.6 < w - 6;
+            graphics.pose().pushMatrix();
+            graphics.pose().translate(x + w / 2f, y + 37);
+            if (large) graphics.pose().scale(1.6f, 1.6f);
+            graphics.centeredText(font, text, 0, 0, color);
+            graphics.pose().popMatrix();
+            if (h < 80) return;
+            graphics.fill(x + 5, y + h - 17, x + w - 5, y + h - 16, 0xFF2C2C48);
+            graphics.text(font, "Total", x + 6, y + h - 12, 0xFF8A8AA6);
+            String all = (total > 0 ? "+" : "") + shortMoney(total);
+            graphics.text(font, all, x + w - 6 - font.width(all), y + h - 12, total < 0 ? 0xFFFF7078 : 0xFF6EF09A);
+        }
+
+        /** Shows on the tabs when something is going on: time left, or how many have entered. */
+        private void badges(GuiGraphicsExtractor graphics) {
+            if (running) badge(graphics, tabs.get(1), secondsLeft() + "s", 0xFFD98A00);
+            if (giveaway.open) badge(graphics, tabs.get(3), String.valueOf(giveaway.entries.size()), 0xFFE0303A);
+        }
+
+        private void badge(GuiGraphicsExtractor graphics, Button on, String text, int color) {
+            int w = font.width(text) + 6;
+            int x = on.getX() + on.getWidth() - w + 3, y = on.getY() - 3;
+            round(graphics, x, y, w, 11, color);
+            graphics.text(font, text, x + 3, y + 2, 0xFFFFFFFF);
+        }
+
+        /** A small heading with a line on both sides. */
+        private void section(GuiGraphicsExtractor graphics, String text, int y) {
+            int half = font.width(text) / 2 + 6;
+            graphics.fill(cx - 150, y + 4, cx - half, y + 5, 0xFF2C2C48);
+            graphics.fill(cx + half, y + 4, cx + 150, y + 5, 0xFF2C2C48);
+            graphics.centeredText(font, text, cx, y, 0xFF8A8AA6);
+        }
+
+        private void drawGiveaway(GuiGraphicsExtractor graphics) {
             long now = System.currentTimeMillis();
             String state = giveaway.open ? "LIVE - ENTRIES OPEN" : "ENTRIES CLOSED";
             int dot = !giveaway.open ? 0xFF777777 : now / 500 % 2 == 0 ? 0xFFFF3333 : 0xFF992222;
-            graphics.fill(mid - 142, 120, mid - 136, 126, dot);
-            graphics.text(font, state, mid - 132, 119, giveaway.open ? 0xFFFF6666 : 0xFFAAAAAA);
+            round(graphics, cx - 143, top + 121, 7, 7, dot);
+            graphics.text(font, state, cx - 132, top + 121, giveaway.open ? 0xFFFF6666 : 0xFFAAAAAA);
             String chats = "Twitch: " + giveaway.twitchStatus + "  YT: " + giveaway.youtubeStatus;
             String shown = font.plainSubstrByWidth(chats, 170);
-            graphics.text(font, shown, mid + 144 - font.width(shown), 119, 0xFF888888);
+            graphics.text(font, shown, cx + 144 - font.width(shown), top + 121, 0xFF888888);
             // Huge entry counter
             graphics.pose().pushMatrix();
-            graphics.pose().translate(mid - 112, 130);
+            graphics.pose().translate(cx - 112, top + 132);
             graphics.pose().scale(2f, 2f);
             graphics.centeredText(font, String.valueOf(giveaway.entries.size()), 0, 0, 0xFFFFD700);
             graphics.pose().popMatrix();
-            graphics.centeredText(font, "PLAYERS", mid - 112, 149, 0xFFAAAAAA);
+            graphics.centeredText(font, "PLAYERS", cx - 112, top + 151, 0xFFAAAAAA);
             String join = giveaway.get("word").isEmpty() ? "Set a code word to begin"
                     : "Type in chat: " + giveaway.get("word") + " YourIGN";
-            graphics.centeredText(font, font.plainSubstrByWidth(join, 210), mid + 30, 132, 0xFF55FFFF);
+            graphics.centeredText(font, font.plainSubstrByWidth(join, 210), cx + 30, top + 134, 0xFF55FFFF);
             // Heads of the players who are in, sliding past
             List<String> names = new ArrayList<>(giveaway.entries.values());
             if (names.isEmpty()) return;
@@ -816,57 +1071,86 @@ public class AuktionMod implements ClientModInitializer {
             for (int i = 0; i < visible; i++) {
                 String name = names.get((first + i) % names.size());
                 if (faces.size() > 200) faces.clear();
-                graphics.item(faces.computeIfAbsent(name, RaceScreen::head), mid - 68 + i * 20, 144);
+                graphics.item(faces.computeIfAbsent(name, RaceScreen::head), cx - 68 + i * 20, top + 146);
             }
+        }
+
+        private void drawHistory(GuiGraphicsExtractor graphics) {
+            List<String> names = new ArrayList<>(players.keySet());
+            int rows = Math.max(1, (bottom - top - 106) / 20);
+            int pages = Math.max(1, (names.size() + rows - 1) / rows);
+            historyPage = Math.floorMod(historyPage, pages);
+            double in = 0, out = 0, biggest = 1;
+            for (double[] p : players.values()) {
+                in += p[0];
+                out += p[1];
+                biggest = Math.max(biggest, p[0] + p[1]);
+            }
+            // Totals
+            round(graphics, cx - 150, top + 34, 148, 16, 0xFF14301F);
+            round(graphics, cx + 2, top + 34, 148, 16, 0xFF33171D);
+            graphics.centeredText(font, "IN  $" + format(in), cx - 76, top + 38, 0xFF6EF09A);
+            graphics.centeredText(font, "OUT  $" + format(out), cx + 76, top + 38, 0xFFFF8088);
+            if (names.isEmpty()) {
+                graphics.item(new ItemStack(Items.BOOK), cx - 8, top + 76);
+                graphics.centeredText(font, "No payments this session", cx, top + 98, 0xFFAAAAAA);
+            }
+            for (int i = historyPage * rows; i < Math.min(names.size(), (historyPage + 1) * rows); i++) {
+                String name = names.get(i);
+                double[] p = players.get(name);
+                int y = top + 53 + (i - historyPage * rows) * 20;
+                round(graphics, cx - 150, y, 300, 19, 0xFF1C1C32);
+                graphics.item(faces.computeIfAbsent(name, RaceScreen::head), cx - 147, y + 1);
+                graphics.text(font, font.plainSubstrByWidth(name, 92), cx - 128, y + 5, 0xFFFFFFFF);
+                String got = "+$" + format(p[0]), paid = "-$" + format(p[1]);
+                graphics.text(font, got, cx + 58 - font.width(got), y + 5, 0xFF6EF09A);
+                graphics.text(font, paid, cx + 146 - font.width(paid), y + 5, 0xFFFF8088);
+                graphics.fill(cx - 128, y + 16, cx - 128 + (int) (274 * (p[0] + p[1]) / biggest), y + 17, 0x805BB8FF);
+            }
+            if (pages > 1) graphics.text(font, (historyPage + 1) + "/" + pages, cx + 82, bottom - 44, 0xFFAAAAAA);
+        }
+
+        private void drawRunning(GuiGraphicsExtractor graphics) {
+            round(graphics, cx - 140, top + 36, 280, 90, 0xFFFFC83D);
+            round(graphics, cx - 139, top + 37, 278, 88, 0xFF1A1628);
+            graphics.item(new ItemStack(selected), cx - 132, top + 43);
+            graphics.text(font, font.plainSubstrByWidth(itemName(), 180), cx - 110, top + 47, 0xFFFFFFFF);
+            String left = secondsLeft() + "s";
+            graphics.pose().pushMatrix();
+            graphics.pose().translate(cx + 132 - font.width(left) * 2, top + 43);
+            graphics.pose().scale(2f, 2f);
+            graphics.text(font, left, 0, 0, 0xFFFFE066);
+            graphics.pose().popMatrix();
+            graphics.centeredText(font, leader == null ? "No bids yet" + (minBid > 0 ? " (min $" + format(minBid) + ")" : "")
+                    : "Leader: " + leader, cx, top + 70, 0xFFAAAAC0);
+            if (leader != null) {
+                graphics.pose().pushMatrix();
+                graphics.pose().translate(cx, top + 84);
+                graphics.pose().scale(2f, 2f);
+                graphics.centeredText(font, "$" + format(highest), 0, 0, 0xFF6EF09A);
+                graphics.pose().popMatrix();
+            }
+            graphics.centeredText(font, "Players bid with /pay. Refund the losers!", cx, top + 110, 0xFF8A8AA6);
         }
 
         @Override
         public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-            int mid = width / 2;
-            int left = mid - 158;
-            // Soft shadow, panel, darker tab bar and footer
-            graphics.fill(left - 3, 0, left + 319, height, 0x60000000);
-            graphics.fillGradient(left, 1, left + 316, height - 2, 0xF2161625, 0xF20A0A12);
-            graphics.fill(left, 1, left + 316, 31, 0xFF0E0E19);
-            graphics.fill(left, height - 29, left + 316, height - 2, 0xFF0E0E19);
-            graphics.fill(left, 31, left + 316, 32, 0x50FFD700);
-            graphics.fill(left, height - 30, left + 316, height - 29, 0x50FFD700);
-            frame(graphics, left, 1, 316, height - 3, 0xA0FFD700);
-            if (left > 90) {
-                graphics.text(font, "OXON CLIENT", 8, 10, 0xFFFFD700);
-                graphics.fill(8, 21, 8 + font.width("OXON CLIENT"), 22, 0x80FFD700);
-            }
-            if (tab == 1 && running) {
-                card(graphics, mid - 130, 32, 260, 70, 0xFFFFD700);
-            } else if (tab == 3) {
-                card(graphics, mid - 150, 115, 300, Math.max(47, height - 193), giveaway.open ? 0xFFFF4444 : 0xFF9146FF);
-            }
+            paintWindow(graphics);
+            if (tab == 3) card(graphics, cx - 150, top + 117, 300, Math.max(47, bottom - top - 195),
+                    giveaway.open ? 0xFFFF4444 : 0xFFC084FC);
             super.extractRenderState(graphics, mouseX, mouseY, delta);
             paintWidgets(graphics, mouseX, mouseY);
-            graphics.text(font, "v12", 4, height - 12, 0xFFAAAAAA);
+            if (sidebar) badges(graphics);
+            if (!sidebar) graphics.text(font, "v15", cx - 144, bottom - 20, 0xFF8A8AA6);
             if (tab == 3) {
-                drawGiveaway(graphics, mid);
+                drawGiveaway(graphics);
             } else if (tab == 2) {
-                List<String> names = new ArrayList<>(players.keySet());
-                int rows = Math.max(1, (height - 100) / 12);
-                int pages = Math.max(1, (names.size() + rows - 1) / rows);
-                historyPage = Math.floorMod(historyPage, pages);
-                if (names.isEmpty()) graphics.centeredText(font, "No payments this session", mid, 40, 0xFFAAAAAA);
-                for (int i = historyPage * rows; i < Math.min(names.size(), (historyPage + 1) * rows); i++) {
-                    double[] p = players.get(names.get(i));
-                    int rowY = 34 + (i - historyPage * rows) * 12;
-                    graphics.fill(mid - 150, rowY, mid + 150, rowY + 11, i % 2 == 0 ? 0x40FFFFFF : 0x20FFFFFF);
-                    graphics.centeredText(font, names.get(i) + "  in $" + format(p[0]) + "  out $" + format(p[1]),
-                            mid, 36 + (i - historyPage * rows) * 12, 0xFFFFFFFF);
-                }
+                drawHistory(graphics);
             } else if (tab == 0) {
-                graphics.text(font, "Warn /pay:", mid + 8, 40, 0xFFAAAAAA);
+                graphics.text(font, "Warn /pay:", cx + 8, top + 42, 0xFFAAAAC0);
+                if (bottom - top >= 262) section(graphics, "TRY YOUR EFFECTS", bottom - 64);
             } else if (running) {
-                graphics.item(new ItemStack(selected), mid - 8, 36);
-                graphics.centeredText(font, itemName() + " - " + secondsLeft() + "s left", mid, 58, 0xFFFFFF55);
-                graphics.centeredText(font, leader == null ? "No bids yet" + (minBid > 0 ? " (min $" + format(minBid) + ")" : "")
-                        : "Leader: " + leader + " $" + format(highest), mid, 72, 0xFFFFFFFF);
-                graphics.centeredText(font, "Players bid with /pay. Refund the losers!", mid, 90, 0xFFAAAAAA);
+                drawRunning(graphics);
             } else {
                 for (int i = 0; i < slots.size(); i++) {
                     int n = page * slots.size() + i;
@@ -874,9 +1158,9 @@ public class AuktionMod implements ClientModInitializer {
                         graphics.item(new ItemStack(found.get(n)), slots.get(i).getX() + 2, slots.get(i).getY() + 2);
                     }
                 }
-                graphics.text(font, "Minimum bid:", mid - 150, height - 91, 0xFFAAAAAA);
-                graphics.centeredText(font, "Selected: " + itemName(), mid, height - 72, 0xFF55FFFF);
-                graphics.centeredText(font, result, mid, height - 61, 0xFFFFFF55);
+                graphics.text(font, "Minimum bid:", cx - 150, bottom - 91, 0xFFAAAAC0);
+                graphics.centeredText(font, "Selected: " + itemName(), cx, bottom - 72, 0xFF55FFFF);
+                graphics.centeredText(font, result, cx, bottom - 61, 0xFFFFFF55);
             }
             effects.draw(graphics);
         }
@@ -1288,6 +1572,26 @@ public class AuktionMod implements ClientModInitializer {
                 + "(?: \\(\\+" + SYMBOL + "(?<tax>" + NUMBER + ") tax\\))?");
         // After /sell the message is only the money, like "$ 1.2K" or "+$ 64"
         private static final Pattern SALE = Pattern.compile("^\\+? ?[^0-9A-Za-z+ ]{1,3} ?\\+?(?<amount>" + " ?" + NUMBER + ")$");
+        // Other ways to gain or lose money. These need a real $ sign, so "You got 5 Diamonds" never counts.
+        private static final String DOLLARS = "\\$ ?(?<amount>" + NUMBER + ")(?![A-Za-z0-9])";
+        private static final String REST = "(?:[ ,.!(].{0,80})?";
+        private static final Pattern BUYER = other(NAME + " (?:has )?(?:bought|purchased) your .{1,80}? for " + DOLLARS);
+        private static final Pattern[] GAINED = {
+                other("you (?:have )?(?:received|earned|got|won|gained|collected|claimed|were given|were refunded) " + DOLLARS),
+                other("you (?:have )?(?:sold|delivered) .{1,80}? (?:for|and (?:received|earned|got)) " + DOLLARS),
+                other("your .{1,80}? (?:sold|was bought|has been bought|has sold)(?: by [.\\w]{1,17})? for " + DOLLARS),
+                other("(?:refunded|sold) .{0,60}?" + DOLLARS)
+        };
+        private static final Pattern[] LOST = {
+                other("you (?:have )?(?:spent|lost|paid) " + DOLLARS),
+                other("you (?:have )?(?:bought|purchased|placed|created|ordered|upgraded|rented) .{1,80}? (?:for|costing) " + DOLLARS),
+                other("(?:-|you were charged |you were fined )" + DOLLARS)
+        };
+
+        private static Pattern other(String body) {
+            return Pattern.compile("^" + PREFIX + body + REST + "$", Pattern.CASE_INSENSITIVE);
+        }
+
         // Some servers write with small capital letters; these are the ones for a to z
         private static final String SMALL = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ";
 
@@ -1317,7 +1621,18 @@ public class AuktionMod implements ClientModInitializer {
             if (m.matches()) return new Payment(false, m.group("name"), amount(m.group("amount")), tax(m));
             m = BOUGHT.matcher(line);
             // A purchase has no player name
-            return m.matches() ? new Payment(false, "", amount(m.group("amount")), tax(m)) : null;
+            if (m.matches()) return new Payment(false, "", amount(m.group("amount")), tax(m));
+            m = BUYER.matcher(line);
+            if (m.matches()) return new Payment(true, m.group("name"), amount(m.group("amount")), 0);
+            for (Pattern pattern : GAINED) {
+                m = pattern.matcher(line);
+                if (m.matches()) return new Payment(true, "", amount(m.group("amount")), 0);
+            }
+            for (Pattern pattern : LOST) {
+                m = pattern.matcher(line);
+                if (m.matches()) return new Payment(false, "", amount(m.group("amount")), 0);
+            }
+            return null;
         }
 
         /** The money in a /sell message, or 0 if the line is something else. */
@@ -1518,7 +1833,7 @@ public class AuktionMod implements ClientModInitializer {
 
     /** Drag the boxes to where you want them. */
     static class MoveScreen extends Screen {
-        private static final String[] NAMES = {"$ Money", "Auction", "Spotify song"};
+        private final String[] NAMES = {"Today: +$0", "Auction", "Spotify song"};
         private static final Item[] ICONS = {Items.EMERALD, Items.DIAMOND, Items.JUKEBOX};
         private static final int[] COLORS = {0xFF55FF55, 0xFFFFD700, 0xFF1DB954};
 
@@ -1526,9 +1841,10 @@ public class AuktionMod implements ClientModInitializer {
         private int dragged = -1;
         private double grabX, grabY;
 
-        MoveScreen(Hud hud) {
+        MoveScreen(Hud hud, String today) {
             super(Component.literal("Move boxes"));
             this.hud = hud;
+            NAMES[Hud.MONEY] = today;
         }
 
         @Override
@@ -1549,7 +1865,7 @@ public class AuktionMod implements ClientModInitializer {
 
         @Override
         public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-            for (int box = Hud.AUCTION; box >= Hud.AUCTION; box--) {
+            for (int box = Hud.AUCTION; box >= Hud.MONEY; box--) {
                 int x = boxX(box);
                 int y = boxY(box);
                 if (event.x() >= x && event.x() < x + Hud.width(font, NAMES[box])
@@ -1589,8 +1905,8 @@ public class AuktionMod implements ClientModInitializer {
         @Override
         public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
             super.extractRenderState(graphics, mouseX, mouseY, delta);
-            graphics.centeredText(font, "Drag the auction popup where you want it", width / 2, height / 2 - 16, 0xFFFFFFFF);
-            for (int box = Hud.AUCTION; box <= Hud.AUCTION; box++) {
+            graphics.centeredText(font, "Drag the boxes where you want them", width / 2, height / 2 - 16, 0xFFFFFFFF);
+            for (int box = Hud.MONEY; box <= Hud.AUCTION; box++) {
                 hud.draw(graphics, font, box, ICONS[box], NAMES[box], COLORS[box]);
             }
         }
