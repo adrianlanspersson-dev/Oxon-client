@@ -986,7 +986,7 @@ public class AuktionMod implements ClientModInitializer {
                 graphics.item(new ItemStack(Items.NETHER_STAR), left + 8, top + 10);
                 graphics.text(font, "OXON", left + 30, top + 10, 0xFFFFD700);
                 graphics.text(font, "CLIENT", left + 30, top + 20, 0xFFB0B0C8);
-                graphics.text(font, "v21", left + 100 - font.width("v18"), top + 20, 0xFF6A6A88);
+                graphics.text(font, "v25", left + 100 - font.width("v18"), top + 20, 0xFF6A6A88);
                 graphics.fill(left + 8, top + 34, left + 97, top + 35, soft(accent, 0x60));
                 profile(graphics, left + 8, top + 164, accent);
                 // Page title
@@ -1158,7 +1158,7 @@ public class AuktionMod implements ClientModInitializer {
             super.extractRenderState(graphics, mouseX, mouseY, delta);
             paintWidgets(graphics, mouseX, mouseY);
             if (sidebar) badges(graphics);
-            if (!sidebar) graphics.text(font, "v21", cx - 144, bottom - 20, 0xFF8A8AA6);
+            if (!sidebar) graphics.text(font, "v25", cx - 144, bottom - 20, 0xFF8A8AA6);
             if (tab == 3) {
                 drawGiveaway(graphics);
             } else if (tab == 2) {
@@ -1316,7 +1316,9 @@ public class AuktionMod implements ClientModInitializer {
         private final Properties settings = new Properties();
         private final Path file;
         private long startedAt, endsAt;
-        private String text = "";
+        private String text = "", payer = "";
+        private ItemStack payerHead;
+        private double progress; // how far towards the next tier
         private int level;
         private double boost; // 0 at the tier's minimum, 1 when it reaches the next tier
         private double amount, wild = 1; // wild grows with the size of the money, not just the tier
@@ -1324,8 +1326,14 @@ public class AuktionMod implements ClientModInitializer {
         private int lastShow = -1;
         private long seed;
 
-        private static final String[] SHOWS = {"GOLD TSUNAMI", "FIREWORK FINALE", "DIAMOND EXPLOSION",
-                "METEOR JACKPOT", "MONEY TORNADO", "DISCO PARTY"};
+        private static final String[] SHOWS = {"COIN FOUNTAIN", "FIREWORK FINALE", "GEM STORM",
+                "METEOR JACKPOT", "GOLD VORTEX", "THUNDER STRIKE"};
+        /** Main colour, light colour and dark colour for each tier. */
+        private static final int[][] THEME = {
+                {0xFFFFC21A, 0xFFFFF2A8, 0xFF6B4300},
+                {0xFF2FE6E0, 0xFFD2FFFC, 0xFF06545C},
+                {0xFFE04CFF, 0xFFFFD6FF, 0xFF4A0A6E}};
+        private static final long HIT = 420, COUNTED = 2300;
 
         Effects(Path file) {
             this.file = file;
@@ -1407,8 +1415,14 @@ public class AuktionMod implements ClientModInitializer {
             double floor = minimum(tier) > 0 ? minimum(tier) : AMOUNTS[tier];
             // Logarithmic, so both small and huge steps between minimums feel even
             boost = Math.max(0, Math.min(1, Math.log(amount / floor) / Math.log(ceiling(tier, floor) / floor)));
+            progress = boost;
+            // "+$5M from Steve" -> "from Steve", the amount gets its own big counter
+            int space = message.indexOf(' ');
+            String source = space < 0 ? "" : message.substring(space + 1);
+            payer = source.startsWith("from ") ? source.substring(5) : "";
+            payerHead = payer.isEmpty() ? null : RaceScreen.head(payer);
             long percent = Math.round(Math.max(0, amount / floor - 1) * 100);
-            text = message + " (+" + percent + "% over min)";
+            text = (source.isEmpty() ? "" : source + "   ") + "+" + percent + "% over min";
             this.amount = amount;
             // 1 for the smallest big payment, up to 4 for one that is 1000 times bigger
             wild = 1 + Math.max(0, Math.min(3, Math.log10(Math.max(1, amount / Math.max(1, minimum(0) > 0 ? minimum(0) : AMOUNTS[0])))));
@@ -1418,34 +1432,41 @@ public class AuktionMod implements ClientModInitializer {
             choose(tier + 1);
             var player = Minecraft.getInstance().player;
             if (!is("sound") || player == null) return;
-            AuktionMod.Sfx.fanfare(0);
-            AuktionMod.Sfx.sparkle(600, (int) (10 * wild));
-            AuktionMod.Sfx.play(0, SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1f);
+            // Whoosh, boom, a counter that climbs in pitch, then the pay-off
+            AuktionMod.Sfx.play(0, SoundEvents.FIREWORK_ROCKET_LAUNCH, 1f, 0.6f);
+            AuktionMod.Sfx.play((int) HIT, SoundEvents.FIREWORK_ROCKET_LARGE_BLAST, 1f, 0.7f);
+            AuktionMod.Sfx.play((int) HIT, SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1f);
+            for (int i = 0; i < 13; i++) {
+                AuktionMod.Sfx.play((int) HIT + 150 + i * 130, SoundEvents.EXPERIENCE_ORB_PICKUP, 0.6f, 0.6f + i * 0.1f);
+            }
+            AuktionMod.Sfx.play((int) COUNTED, SoundEvents.PLAYER_LEVELUP, 1f, 1f);
+            AuktionMod.Sfx.fanfare((int) COUNTED);
+            AuktionMod.Sfx.sparkle((int) COUNTED + 200, (int) (10 * wild));
             if (tier >= 1) {
-                AuktionMod.Sfx.play(300, SoundEvents.TOTEM_USE, 0.8f, 1f);
-                AuktionMod.Sfx.play(900, SoundEvents.BEACON_ACTIVATE, 1f, 1.2f);
+                AuktionMod.Sfx.play((int) HIT, SoundEvents.TOTEM_USE, 0.8f, 1f);
+                AuktionMod.Sfx.play((int) COUNTED, SoundEvents.BEACON_ACTIVATE, 1f, 1.2f);
             }
             if (tier >= 2) {
-                AuktionMod.Sfx.play(200, SoundEvents.LIGHTNING_BOLT_THUNDER, 0.4f, 1f);
-                AuktionMod.Sfx.play(1200, SoundEvents.ENDER_DRAGON_DEATH, 0.5f, 1.2f);
-                AuktionMod.Sfx.fanfare(1800);
+                AuktionMod.Sfx.play((int) HIT, SoundEvents.LIGHTNING_BOLT_THUNDER, 0.4f, 1f);
+                AuktionMod.Sfx.play((int) COUNTED + 100, SoundEvents.ENDER_DRAGON_DEATH, 0.4f, 1.3f);
+                AuktionMod.Sfx.fanfare((int) COUNTED + 1500);
             }
-            // Each kind of show brings its own noise
-            for (int show : shows) {
-                for (int i = 0; i < 6; i++) {
-                    int when = 500 + i * 550 + show * 40;
-                    if (show == 1) AuktionMod.Sfx.play(when, SoundEvents.FIREWORK_ROCKET_BLAST, 0.8f, 0.8f + i * 0.08f);
+            for (int show : shows) { // each kind of show brings its own noise
+                for (int i = 0; i < 5; i++) {
+                    if ((show == 1 || show == 4) && i > 0) break; // one firework sound, not a stream
+                    int when = 700 + i * 620 + show * 45;
+                    if (show == 1) AuktionMod.Sfx.play(when, SoundEvents.FIREWORK_ROCKET_BLAST, 0.8f, 0.8f + i * 0.1f);
                     if (show == 2) AuktionMod.Sfx.play(when, SoundEvents.AMETHYST_BLOCK_CHIME, 1f, 0.8f + i * 0.2f);
-                    if (show == 3) AuktionMod.Sfx.play(when, SoundEvents.FIRECHARGE_USE, 0.6f, 0.7f + i * 0.08f);
-                    if (show == 4) AuktionMod.Sfx.play(when, SoundEvents.FIREWORK_ROCKET_LAUNCH, 0.8f, 0.6f + i * 0.2f);
-                    if (show == 5) AuktionMod.Sfx.play(when, SoundEvents.FIREWORK_ROCKET_TWINKLE, 0.7f, 1f);
+                    if (show == 3) AuktionMod.Sfx.play(when, SoundEvents.FIRECHARGE_USE, 0.6f, 0.7f + i * 0.1f);
+                    if (show == 4) AuktionMod.Sfx.play(when, SoundEvents.FIREWORK_ROCKET_TWINKLE, 0.5f, 1.2f);
+                    if (show == 5 && i % 2 == 0) AuktionMod.Sfx.play(when, SoundEvents.LIGHTNING_BOLT_THUNDER, 0.25f, 1.4f);
                 }
             }
         }
 
         /** Picks which shows to run: one for BIG, two for MEGA, three for LEGENDARY. */
         private void choose(int count) {
-            String[] needs = {"gold", "fireworks", "gold", "fireworks", "gold", "confetti"};
+            String[] needs = {"gold", "fireworks", "gold", "fireworks", "gold", "fireworks"};
             java.util.List<Integer> possible = new java.util.ArrayList<>();
             for (int i = 0; i < SHOWS.length; i++) if (is(needs[i])) possible.add(i);
             java.util.Collections.shuffle(possible);
@@ -1456,176 +1477,390 @@ public class AuktionMod implements ClientModInitializer {
             if (!shows.isEmpty()) lastShow = shows.get(0);
         }
 
-        private static void item(GuiGraphicsExtractor graphics, ItemStack stack, double x, double y, float scale) {
+        // ------------------------------------------------------- Building blocks
+
+        private double fade = 1; // drops to 0 while the show leaves the screen
+
+        private int a(int color) {
+            return ((int) ((color >>> 24) * fade) << 24) | (color & 0xFFFFFF);
+        }
+
+        private static int alpha(int color, double alpha) {
+            return ((int) Math.max(0, Math.min(255, alpha)) << 24) | (color & 0xFFFFFF);
+        }
+
+        private static int rand(long i, int range) {
+            long x = i * 0x9E3779B97F4A7C15L;
+            x ^= x >>> 29;
+            x *= 0xBF58476D1CE4E5B9L;
+            x ^= x >>> 32;
+            return (int) Math.floorMod(x, (long) Math.max(1, range));
+        }
+
+        private void item(GuiGraphicsExtractor graphics, ItemStack stack, double x, double y, double scale, double turn) {
+            if (scale * fade < 0.1) return;
             graphics.pose().pushMatrix();
             graphics.pose().translate((float) x, (float) y);
-            graphics.pose().scale(scale, scale);
+            graphics.pose().rotate((float) turn);
+            graphics.pose().scale((float) (scale * fade), (float) (scale * fade));
             graphics.item(stack, -8, -8);
             graphics.pose().popMatrix();
         }
 
-        private static void ring(GuiGraphicsExtractor graphics, double cx, double cy, double radius, int color) {
-            for (int k = 0; k < 72; k++) {
-                int px = (int) (cx + Math.cos(k * Math.PI / 36) * radius);
-                int py = (int) (cy + Math.sin(k * Math.PI / 36) * radius);
-                graphics.fill(px - 1, py - 1, px + 2, py + 2, color);
+        private void disc(GuiGraphicsExtractor graphics, double x, double y, double rx, double ry, int color) {
+            int rows = (int) Math.ceil(ry);
+            for (int row = -rows; row < rows; row++) {
+                double part = (row + 0.5) / ry;
+                if (Math.abs(part) >= 1) continue;
+                int half = (int) Math.round(rx * Math.sqrt(1 - part * part));
+                graphics.fill((int) x - half, (int) y + row, (int) x + half, (int) y + row + 1, color);
             }
         }
 
-        private void tsunami(GuiGraphicsExtractor graphics, long time, int w, int h) {
-            double rise = Math.min(1, time / 1500.0);
-            int tall = (int) (h * (0.1 + 0.05 * wild) * rise);
-            for (int x = 0; x < w; x += 4) {
-                int wave = (int) (Math.sin(x / 22.0 + time / 180.0) * 8 + Math.sin(x / 9.0 - time / 130.0) * 3);
-                graphics.fill(x, h - tall + wave, x + 4, h, 0xB0F5B80B);
-                graphics.fill(x, h - tall + wave, x + 4, h - tall + wave + 3, 0xFFFFF0A0);
+        /** A gold coin that spins around its own axis. */
+        private void coin(GuiGraphicsExtractor graphics, double x, double y, double radius, double spin) {
+            radius *= fade;
+            if (radius < 1.5) return;
+            double wide = Math.max(1, Math.abs(Math.cos(spin)) * radius);
+            disc(graphics, x, y, wide + 1, radius + 1, a(0xFF5A3600));
+            disc(graphics, x, y, wide, radius, a(0xFFE89C00));
+            disc(graphics, x - wide * 0.12, y - radius * 0.1, wide * 0.72, radius * 0.72, a(0xFFFFD83A));
+            if (wide > radius * 0.45) {
+                graphics.fill((int) x - 1, (int) (y - radius * 0.45), (int) x + 1, (int) (y + radius * 0.45), a(0xFFA86C00));
             }
-            ItemStack gold = new ItemStack(Items.GOLD_INGOT), block = new ItemStack(Items.GOLD_BLOCK);
-            for (int i = 0; i < (int) (18 * wild); i++) {
-                double x = Math.floorMod(i * 97 + seed + time / 9, w);
-                double y = h - tall - 6 + Math.sin(time / 200.0 + i) * 14;
-                item(graphics, i % 4 == 0 ? block : gold, x, y, 1.2f + i % 3 * 0.3f);
+            graphics.fill((int) (x - wide * 0.5), (int) (y - radius * 0.6), (int) (x - wide * 0.5) + 2,
+                    (int) (y - radius * 0.6) + 2, a(0xFFFFFFFF));
+        }
+
+        private void sparkle(GuiGraphicsExtractor graphics, double x, double y, double size, int color) {
+            int s = (int) (size * fade), px = (int) x, py = (int) y;
+            if (s < 1) return;
+            graphics.fill(px - s, py, px + s + 1, py + 1, a(color));
+            graphics.fill(px, py - s, px + 1, py + s + 1, a(color));
+            graphics.fill(px - 1, py - 1, px + 2, py + 2, a(0xFFFFFFFF));
+        }
+
+        private void ring(GuiGraphicsExtractor graphics, double cx, double cy, double radius, int thick, int color) {
+            int points = (int) Math.min(220, 24 + radius);
+            for (int k = 0; k < points; k++) {
+                int px = (int) (cx + Math.cos(k * Math.PI * 2 / points) * radius);
+                int py = (int) (cy + Math.sin(k * Math.PI * 2 / points) * radius * 0.7);
+                graphics.fill(px - thick, py - thick, px + thick, py + thick, color);
             }
         }
 
-        private void finale(GuiGraphicsExtractor graphics, long time, int w, int h) {
-            for (int burst = 0; burst < (int) (6 * wild); burst++) {
-                long age = (time + burst * 397L) % 1300;
-                long round = (time + burst * 397L) / 1300;
-                int cx = (int) Math.floorMod(seed + round * 131 + burst * 89, (long) w);
-                int cy = (int) Math.floorMod(round * 71 + burst * 53, (long) h * 2 / 3) + 20;
-                double radius = (50 + burst % 4 * 22) * Math.sin(age / 1300.0 * Math.PI / 2);
-                int color = COLORS[(int) ((round + burst) % COLORS.length)];
-                int size = age < 800 ? 3 : 1;
-                for (int k = 0; k < 28; k++) {
-                    for (int tail = 0; tail < 3; tail++) {
-                        double r = radius * (1 - tail * 0.13);
-                        int px = cx + (int) (Math.cos(k * Math.PI / 14) * r);
-                        int py = cy + (int) (Math.sin(k * Math.PI / 14) * r + age * age / 60000.0);
-                        graphics.fill(px, py, px + size, py + size, tail == 0 ? 0xFFFFFFFF : color);
-                    }
-                }
-            }
+        private void line(GuiGraphicsExtractor graphics, double x0, double y0, double x1, double y1, int thick, int color) {
+            double length = Math.hypot(x1 - x0, y1 - y0);
+            graphics.pose().pushMatrix();
+            graphics.pose().translate((float) x0, (float) y0);
+            graphics.pose().rotate((float) Math.atan2(y1 - y0, x1 - x0));
+            graphics.fill(0, -thick / 2, (int) length + 1, thick - thick / 2, color);
+            graphics.pose().popMatrix();
         }
 
-        private void explosion(GuiGraphicsExtractor graphics, long time, int w, int h) {
-            ItemStack[] gems = {new ItemStack(Items.DIAMOND), new ItemStack(Items.EMERALD),
-                    new ItemStack(Items.DIAMOND_BLOCK), new ItemStack(Items.NETHERITE_INGOT)};
-            for (int wave = 0; wave < 3; wave++) {
-                long age = (time + wave * 600L) % 1800;
-                ring(graphics, w / 2.0, h / 3.0, age / 4.0, ((int) (220 * (1 - age / 1800.0)) << 24) | 0x55FFFF);
-                for (int i = 0; i < (int) (14 * wild); i++) {
-                    double angle = i * 2.39996 + wave + seed;
-                    double speed = 0.12 + (i % 5) * 0.035;
-                    double x = w / 2.0 + Math.cos(angle) * speed * age;
-                    double y = h / 3.0 + Math.sin(angle) * speed * age + age * age / 16000.0;
-                    if (x > -10 && x < w + 10 && y < h + 10) item(graphics, gems[i % 4], x, y, 1f + i % 4 * 0.35f);
-                }
-            }
-        }
+        // ------------------------------------------------------- The six shows
 
-        private void meteors(GuiGraphicsExtractor graphics, long time, int w, int h) {
-            ItemStack[] loot = {new ItemStack(Items.GOLD_BLOCK), new ItemStack(Items.NETHER_STAR),
-                    new ItemStack(Items.EMERALD_BLOCK)};
-            for (int i = 0; i < (int) (7 * wild); i++) {
-                long age = (time + i * 293L) % 1100;
-                long round = (time + i * 293L) / 1100;
-                int land = (int) Math.floorMod(seed + round * 211 + i * 157, (long) w);
-                if (age < 800) {
-                    double part = age / 800.0;
-                    double x = land - (1 - part) * 120, y = -20 + part * (h - 20);
-                    for (int k = 8; k >= 1; k--) {
-                        int size = 10 - k;
-                        int px = (int) (x - k * 5), py = (int) (y - k * 8);
-                        graphics.fill(px - size, py - size, px + size, py + size, k < 4 ? 0xD0FFB020 : 0x80FF3A0A);
-                    }
-                    item(graphics, loot[i % 3], x, y, 2f);
-                } else { // impact
-                    double hit = (age - 800) / 300.0;
-                    ring(graphics, land, h - 30, 8 + hit * 40, ((int) (255 * (1 - hit)) << 24) | 0xFFAA20);
-                    for (int k = 0; k < 10; k++) {
-                        int px = land + (int) (Math.cos(Math.PI * k / 9) * hit * 50);
-                        int py = h - 30 - (int) (Math.sin(Math.PI * k / 9) * hit * 40);
-                        graphics.fill(px, py, px + 4, py + 4, 0xFFFFD040);
-                    }
-                }
-            }
-        }
-
-        private void tornado(GuiGraphicsExtractor graphics, long time, int w, int h) {
-            ItemStack[] money = {new ItemStack(Items.EMERALD), new ItemStack(Items.GOLD_INGOT), new ItemStack(Items.PAPER)};
-            int count = (int) (40 * wild);
+        /** Two jets of coins from the bottom corners, raining back down. */
+        private void fountain(GuiGraphicsExtractor graphics, long time, int w, int h, double power) {
+            int count = (int) Math.min(64, 26 * wild * power);
             for (int side = 0; side < 2; side++) {
-                double middle = (side == 0 ? w * 0.18 : w * 0.82) + Math.sin(time / 500.0 + side * 3) * w * 0.07;
-                for (int i = 0; i < count / 2; i++) {
-                    double part = i / (count / 2.0);
-                    double angle = time / 140.0 + i * 0.9;
-                    double x = middle + Math.cos(angle) * (10 + part * 60);
-                    double y = h - 20 - part * (h - 40) + Math.sin(angle) * 8;
-                    item(graphics, money[i % 3], x, y, 0.8f + (float) part * 0.9f);
+                double from = side == 0 ? w * 0.08 : w * 0.92;
+                graphics.fillGradient((int) from - 18, h - 70, (int) from + 18, h, 0x00FFC21A, a(0x90FFC21A));
+                for (int i = 0; i < count; i++) {
+                    long age = (time + i * 2100L / count + side * 53) % 2100;
+                    long round = (time + i * 2100L / count) / 2100;
+                    double t = age / 1000.0;
+                    double vx = (side == 0 ? 1 : -1) * (w * 0.03 + rand(seed + i + round * 97 + side, Math.max(1, w / 4)));
+                    double vy = h * 0.75 + rand(seed + i * 7 + round, h / 2);
+                    double x = from + vx * t, y = h + 8 - vy * t + h * 0.55 * t * t;
+                    if (y < h + 8) coin(graphics, x, y, 4 + i % 3 * 1.5, time / 90.0 + i);
                 }
             }
         }
 
-        private void disco(GuiGraphicsExtractor graphics, long time, int w, int h) {
-            for (int i = 0; i < (int) (4 + wild * 2); i++) {
-                graphics.pose().pushMatrix();
-                graphics.pose().translate(i % 2 == 0 ? 0 : w, i % 4 < 2 ? 0 : h);
-                graphics.pose().rotate((float) Math.atan2((i % 4 < 2 ? 1 : -1) * (0.5 + 0.4 * Math.sin(time / 420.0 + i)),
-                        i % 2 == 0 ? 1 : -1));
-                graphics.fill(0, -3, w + h, 3, 0x50000000 | (COLORS[i % COLORS.length] & 0xFFFFFF));
-                graphics.fill(0, -1, w + h, 1, 0xA0FFFFFF);
-                graphics.pose().popMatrix();
-            }
-            // Dance floor and balloons
-            for (int x = 0; x < w; x += 20) {
-                int color = COLORS[Math.floorMod(x / 20 + (int) (time / 400), COLORS.length)] & 0xFFFFFF;
-                graphics.fill(x, h - 12, x + 19, h, 0x90000000 | color);
-            }
-            for (int i = 0; i < (int) (8 * wild); i++) {
-                int x = Math.floorMod((int) (i * 83 + seed + Math.sin(time / 300.0 + i) * 14), w);
-                int y = h - Math.floorMod((int) (time / (7 + i % 4)) + i * 59, h + 40);
-                int color = COLORS[i % COLORS.length];
-                graphics.fill(x - 5, y - 6, x + 5, y + 6, color);
-                graphics.fill(x - 7, y - 3, x + 7, y + 3, color);
-                graphics.fill(x - 3, y - 4, x - 1, y - 1, 0xC0FFFFFF);
-                graphics.fill(x, y + 6, x + 1, y + 18, 0xA0FFFFFF);
+        /** Rockets climb, then burst into spheres, rings and stars. */
+        private void finale(GuiGraphicsExtractor graphics, long time, int w, int h, double power) {
+            int rockets = (int) (3 + wild * 1.5 * power);
+            for (int r = 0; r < rockets; r++) {
+                long age = (time + r * 1600L / rockets) % 1600;
+                long round = (time + r * 1600L / rockets) / 1600;
+                long id = seed + round * 131 + r * 17;
+                double x = 20 + rand(id, w - 40), top = 22 + rand(id + 1, h / 2);
+                int color = COLORS[rand(id + 2, COLORS.length)];
+                if (age < 500) {
+                    double part = 1 - Math.pow(1 - age / 500.0, 2);
+                    double y = h - (h - top) * part;
+                    graphics.fillGradient((int) x - 1, (int) y, (int) x + 1, (int) y + 34, a(0xD0FFE0A0), 0x00FF8020);
+                    sparkle(graphics, x, y, 3, color);
+                    continue;
+                }
+                double t = (age - 500) / 1100.0;
+                double reach = (34 + rand(id + 3, 40)) * (1 - Math.pow(1 - t, 3));
+                double dim = t < 0.55 ? 1 : 1 - (t - 0.55) / 0.45;
+                if (t < 0.25) disc(graphics, x, top, 26 * (1 - t * 3), 26 * (1 - t * 3), a(alpha(color, 90)));
+                int shape = rand(id + 4, 3);
+                for (int k = 0; k < 40; k++) {
+                    double angle = k * Math.PI / 20;
+                    double far = shape == 0 ? reach * (0.45 + 0.55 * (k % 2)) // double sphere
+                            : shape == 1 ? reach // ring
+                            : reach * (0.45 + 0.55 * Math.abs(Math.cos(angle * 2.5))); // star
+                    double px = x + Math.cos(angle) * far, py = top + Math.sin(angle) * far + t * t * 26;
+                    line(graphics, x + Math.cos(angle) * far * 0.75, top + Math.sin(angle) * far * 0.75 + t * t * 18,
+                            px, py, 1, a(alpha(color, 150 * dim)));
+                    if (k % 3 != 0 || (time / 80 + k) % 2 == 0) {
+                        graphics.fill((int) px - 1, (int) py - 1, (int) px + 2, (int) py + 2, a(alpha(k % 5 == 0 ? -1 : color, 255 * dim)));
+                    }
+                }
             }
         }
 
-        /** Slowly turning beams of light behind the title, for MEGA and LEGENDARY. */
-        private void rays(GuiGraphicsExtractor graphics, long time, int w, int h) {
-            int count = level * 10 + (int) (boost * 8);
+        /** Gems falling in three layers, the near ones big and fast. */
+        private void gemStorm(GuiGraphicsExtractor graphics, long time, int w, int h, double power) {
+            ItemStack[] gems = {new ItemStack(Items.DIAMOND), new ItemStack(Items.EMERALD),
+                    new ItemStack(Items.AMETHYST_SHARD), new ItemStack(Items.NETHER_STAR)};
+            for (int layer = 0; layer < 3; layer++) {
+                int count = (int) ((14 - layer * 3) * wild * power);
+                double speed = 0.07 + layer * 0.06;
+                for (int i = 0; i < count; i++) {
+                    long id = seed + i * 31L + layer * 977;
+                    double y = (rand(id, h + 60) + time * speed) % (h + 60) - 30;
+                    double x = rand(id + 1, w) + Math.sin(time / 400.0 + i) * 8 * (layer + 1);
+                    if (layer > 0) line(graphics, x, y - 10 - layer * 10, x, y, 1 + layer, a(0x5066F0FF));
+                    item(graphics, gems[i % 4], x, y, 0.6 + layer * 0.55, Math.sin(time / 300.0 + i) * 0.5);
+                    if ((time / 110 + i) % 9 == 0) sparkle(graphics, x + 5, y - 5, 3 + layer * 2, 0xFFBFFFFF);
+                }
+            }
+        }
+
+        /** Burning meteors that slam into the ground and throw gold. */
+        private void meteors(GuiGraphicsExtractor graphics, long time, int w, int h, double power) {
+            ItemStack[] loot = {new ItemStack(Items.GOLD_BLOCK), new ItemStack(Items.EMERALD_BLOCK),
+                    new ItemStack(Items.DIAMOND_BLOCK)};
+            int count = (int) (4 + wild * 2 * power);
             for (int i = 0; i < count; i++) {
-                int color = level == 2 ? COLORS[i % COLORS.length] : 0xFFFFD700;
-                graphics.pose().pushMatrix();
-                graphics.pose().translate(w / 2f, h / 3f);
-                graphics.pose().rotate((float) (i * Math.PI * 2 / count + time / 1500.0));
-                graphics.fill(30, -3, w, 3, 0x38000000 | (color & 0xFFFFFF));
-                graphics.pose().popMatrix();
+                long age = (time + i * 1300L / count) % 1300;
+                long round = (time + i * 1300L / count) / 1300;
+                double land = rand(seed + round * 211 + i * 157, w), ground = h - 26;
+                if (age < 750) {
+                    double part = Math.pow(age / 750.0, 1.4);
+                    double x = land - (1 - part) * 150, y = -30 + part * (ground + 30);
+                    for (int k = 9; k >= 1; k--) {
+                        double flick = Math.sin(time / 40.0 + k + i) * 2;
+                        disc(graphics, x - k * 6 + flick, y - k * 8, 11 - k, 11 - k,
+                                a(k < 3 ? 0xE0FFF0A0 : k < 6 ? 0xC0FF9A1A : 0x80E0340A));
+                    }
+                    item(graphics, loot[i % 3], x, y, 1.8, age / 120.0);
+                } else {
+                    double hit = (age - 750) / 550.0;
+                    if (hit < 0.3) disc(graphics, land, ground, 40 * (1 - hit * 2), 18 * (1 - hit * 2), a(0xC0FFF0C0));
+                    ring(graphics, land, ground, 10 + hit * 60, 1, a(alpha(0xFFFFAA20, 255 * (1 - hit))));
+                    for (int k = 0; k < 12; k++) {
+                        double angle = Math.PI * (0.08 + 0.84 * k / 11.0);
+                        double px = land + Math.cos(angle) * hit * 75;
+                        double py = ground - Math.sin(angle) * hit * 95 + hit * hit * 80;
+                        if (k % 2 == 0) coin(graphics, px, py, 4, time / 70.0 + k);
+                        else graphics.fill((int) px, (int) py, (int) px + 4, (int) py + 4, a(alpha(0xFFFF7A1A, 255 * (1 - hit))));
+                    }
+                }
             }
         }
 
-        /** Giant items circling the title, and a glowing rainbow border, only for LEGENDARY. */
-        private void legendary(GuiGraphicsExtractor graphics, long time, int w, int h) {
-            int color = COLORS[(int) (time / 500 % COLORS.length)] & 0xFFFFFF;
-            for (int i = 0; i < 6; i++) {
-                int alpha = (120 - i * 20) << 24;
-                graphics.fill(i * 3, i * 3, w - i * 3, i * 3 + 3, alpha | color);
-                graphics.fill(i * 3, h - i * 3 - 3, w - i * 3, h - i * 3, alpha | color);
-                graphics.fill(i * 3, i * 3 + 3, i * 3 + 3, h - i * 3 - 3, alpha | color);
-                graphics.fill(w - i * 3 - 3, i * 3 + 3, w - i * 3, h - i * 3 - 3, alpha | color);
+        /** A ring of coins orbiting the sign: the far half goes behind it, the near half in front. */
+        private void vortex(GuiGraphicsExtractor graphics, long time, int cx, int cy, int w, double power, boolean front) {
+            int arms = level + 2;
+            for (int arm = 0; arm < arms; arm++) {
+                int count = (int) (30 * power / arms * wild);
+                for (int i = 0; i < count; i++) {
+                    double angle = time / 520.0 + i * Math.PI * 2 / count + arm * 0.7;
+                    double depth = Math.sin(angle);
+                    if (depth > 0 != front) continue;
+                    double rx = Math.min(w * 0.47, 150 + arm * 26), ry = 46 + arm * 12;
+                    double x = cx + Math.cos(angle) * rx, y = cy + depth * ry + (arm - arms / 2.0) * 9;
+                    coin(graphics, x, y, 4.5 + depth * 2.5, time / 110.0 + i + arm);
+                }
             }
-            ItemStack[] trophies = {new ItemStack(Items.NETHER_STAR), new ItemStack(Items.TOTEM_OF_UNDYING),
-                    new ItemStack(Items.DIAMOND_BLOCK), new ItemStack(Items.DRAGON_HEAD)};
-            for (int i = 0; i < 8; i++) {
-                double angle = time / 700.0 + i * Math.PI / 4;
+        }
+
+        /** Lightning from the sky into the corners of the sign. */
+        private void thunder(GuiGraphicsExtractor graphics, long time, int w, int cx, int cy, int half, double power) {
+            int bolts = (int) (2 + power + level);
+            for (int b = 0; b < bolts; b++) {
+                long age = (time + b * 700L / bolts) % 700;
+                long round = (time + b * 700L / bolts) / 700;
+                if (age > 260) continue;
+                long id = seed + round * 53 + b * 11;
+                double x = rand(id, w), y = 0;
+                double endX = cx + (b % 2 == 0 ? -half : half), endY = cy - 38 + rand(id + 1, 76);
+                for (int k = 1; k <= 7; k++) {
+                    double nx = x + (endX - x) / (8 - k) + (k < 7 ? rand(id + k * 3, 34) - 17 : 0);
+                    double ny = y + (endY - y) / (8 - k) + (k < 7 ? rand(id + k * 5, 14) - 7 : 0);
+                    line(graphics, x, y, nx, ny, 5, a(alpha(THEME[level][0], 130 - age / 3)));
+                    line(graphics, x, y, nx, ny, 2, a(alpha(0xFFFFFFFF, 255 - age / 2.0)));
+                    x = nx;
+                    y = ny;
+                }
+                disc(graphics, endX, endY, 9 - age / 40, 9 - age / 40, a(0xB0FFFFFF));
+            }
+        }
+
+        // ------------------------------------------------------- The sign in the middle
+
+        private void backdrop(GuiGraphicsExtractor graphics, long time, int w, int h, int cx, int cy) {
+            // Darker edges make the colours pop, the middle of the screen stays clear to play
+            int steps = 14;
+            for (int i = 0; i < steps; i++) {
+                int color = a(alpha(0, (steps - i) * (7 + level * 2)));
+                graphics.fill(i * 5, 0, i * 5 + 5, h, color);
+                graphics.fill(w - i * 5 - 5, 0, w - i * 5, h, color);
+            }
+            graphics.fillGradient(0, 0, w, 60, a(0x90000000), 0);
+            int rays = 14 + level * 4;
+            for (int i = 0; i < rays; i++) {
+                int color = level == 2 ? COLORS[i % COLORS.length] : THEME[level][0];
                 graphics.pose().pushMatrix();
-                graphics.pose().translate((float) (w / 2 + Math.cos(angle) * w / 3 - 20),
-                        (float) (h / 3 + Math.sin(angle) * h / 4 - 20));
-                graphics.pose().scale(2.5f, 2.5f);
-                graphics.item(trophies[i % 4], 0, 0);
+                graphics.pose().translate(cx, cy);
+                graphics.pose().rotate((float) (i * Math.PI * 2 / rays + time / 2400.0));
+                graphics.fill(34, -2, w / 2, 2, a(alpha(color, 46)));
+                graphics.fill(70, -6, w / 2, 6, a(alpha(color, 22)));
                 graphics.pose().popMatrix();
+            }
+            for (int k = 4; k >= 1; k--) disc(graphics, cx, cy, 40 + k * 32, 24 + k * 17, a(alpha(THEME[level][0], 13)));
+            if (level == 2) { // pillars of light on both sides
+                for (int side = 0; side < 2; side++) {
+                    int x = side == 0 ? w / 12 : w - w / 12;
+                    int color = COLORS[(int) (time / 500 + side * 2) % COLORS.length];
+                    for (int k = 3; k >= 1; k--) graphics.fill(x - k * 7, 0, x + k * 7, h, a(alpha(color, 26)));
+                }
+            }
+        }
+
+        private void crown(GuiGraphicsExtractor graphics, int x, int y) {
+            graphics.fill(x - 17, y - 2, x + 17, y + 6, a(0xFF6B4300));
+            graphics.fill(x - 16, y - 1, x + 16, y + 5, a(0xFFFFD700));
+            for (int point = -1; point <= 1; point++) {
+                for (int k = 0; k < 9; k++) {
+                    int half = k / 2 + 1;
+                    int px = x + point * 12;
+                    graphics.fill(px - half, y - 10 + k, px + half, y - 9 + k, a(0xFFFFD700));
+                }
+                disc(graphics, x + point * 12, y - 11, 2.5, 2.5, a(point == 0 ? 0xFFFF3355 : 0xFF55DDFF));
+            }
+        }
+
+        private void sign(GuiGraphicsExtractor graphics, long time, int w, int cx, int cy, int half) {
+            var font = Minecraft.getInstance().font;
+            int[] theme = THEME[level];
+            double in = Math.min(1, Math.max(0, (time - HIT) / 300.0));
+            double pop = in < 1 ? 1 + 0.6 * (1 - in) - Math.sin(in * Math.PI) * 0.12 : 1;
+            graphics.pose().pushMatrix();
+            graphics.pose().translate(cx, cy);
+            graphics.pose().scale((float) pop, (float) pop);
+
+            // The plate with a double metal edge
+            graphics.fill(-half - 3, -31, half + 3, 46, a(0xFF0A0614));
+            graphics.fill(-half - 2, -33, half + 2, 48, a(0xFF0A0614));
+            graphics.fill(-half - 1, -31, half + 1, 46, a(theme[0]));
+            graphics.fill(-half + 1, -29, half - 1, 44, a(theme[2]));
+            graphics.fillGradient(-half + 3, -27, half - 3, 42, a(0xF61E1836), a(0xF609060F));
+            graphics.fill(-half + 3, -27, half - 3, -26, a(alpha(theme[1], 120)));
+            long shine = time % 1700; // a gleam that sweeps across
+            if (shine < 700) {
+                int sx = -half + (int) ((half * 2 + 30) * shine / 700.0) - 15;
+                for (int k = 0; k < 68; k += 4) {
+                    int x = sx - k / 3;
+                    if (x > -half + 3 && x + 9 < half - 3) graphics.fill(x, -26 + k, x + 9, -22 + k, a(0x24FFFFFF));
+                }
+            }
+            for (int corner = 0; corner < 4; corner++) { // gems in the corners
+                int x = corner % 2 == 0 ? -half : half, y = corner < 2 ? -30 : 45;
+                for (int k = -5; k <= 5; k++) {
+                    int wide = 5 - Math.abs(k);
+                    graphics.fill(x - wide - 1, y + k, x + wide + 1, y + k + 1, a(0xFF0A0614));
+                    graphics.fill(x - wide, y + k, x + wide, y + k + 1, a(k < 0 ? theme[1] : theme[0]));
+                }
+            }
+
+            // The amount rolls up, then lands with a thump
+            double part = Math.max(0, Math.min(1, (time - HIT - 100) / (double) (COUNTED - HIT - 100)));
+            double shown = part >= 1 ? amount : Math.floor(amount * (1 - Math.pow(1 - part, 3)));
+            String money = "$" + AuktionMod.format(shown);
+            double land = Math.max(0, 1 - (time - COUNTED) / 260.0);
+            float grow = (float) Math.min(3.6 + (time >= COUNTED ? land * 1.2 : 0), (half * 2 - 16.0) / Math.max(1, font.width(money)));
+            graphics.pose().pushMatrix();
+            graphics.pose().translate(0, -3);
+            graphics.pose().scale(grow, grow);
+            graphics.centeredText(font, money, 1, -3, a(0xFF003A0A));
+            graphics.centeredText(font, money, 0, -4, a(time >= COUNTED && land > 0.4 ? 0xFFFFFFFF : 0xFF5CFF6E));
+            graphics.pose().popMatrix();
+
+            // How far this is towards the next tier
+            int bar = half - 18;
+            graphics.fill(-bar - 1, 15, bar + 1, 21, a(0xFF000000));
+            graphics.fill(-bar, 16, bar, 20, a(0xFF2A2440));
+            int filled = (int) (bar * 2 * progress * part);
+            graphics.fillGradient(-bar, 16, -bar + filled, 20, a(theme[1]), a(theme[0]));
+            if (filled > 2) graphics.fill(-bar + filled - 2, 15, -bar + filled, 21, a(0xFFFFFFFF));
+
+            // Who it came from
+            String line = font.plainSubstrByWidth(text, half * 2 - 34);
+            int left = -font.width(line) / 2 + (payerHead != null ? 8 : 0);
+            if (payerHead != null) item(graphics, payerHead, left - 11, 32, 1, 0);
+            graphics.text(font, line, left, 28, a(0xFFFFFFFF));
+            graphics.pose().popMatrix();
+
+            // A ribbon with the title, its letters dropping in one by one
+            String title = TIERS[level];
+            float big = (float) Math.min(2.4 + level * 0.3, (w - 30.0) / font.width(title));
+            int wide = (int) (font.width(title) * big / 2) + 14, top = cy - 52;
+            if (time > HIT - 100) {
+                for (int side = -1; side <= 1; side += 2) { // ribbon tails
+                    for (int k = 0; k < 20; k++) {
+                        int x = cx + side * (wide + k);
+                        int notch = k > 12 ? k - 12 : 0;
+                        graphics.fill(Math.min(x, x + side), top - 7, Math.max(x, x + side), top + 9 - notch, a(theme[2]));
+                        graphics.fill(Math.min(x, x + side), top + 9 + notch, Math.max(x, x + side), top + 17, a(theme[2]));
+                    }
+                }
+                graphics.fill(cx - wide - 1, top - 13, cx + wide + 1, top + 14, a(0xFF0A0614));
+                graphics.fillGradient(cx - wide, top - 12, cx + wide, top + 13, a(theme[0]), a(theme[2]));
+                graphics.fill(cx - wide, top - 12, cx + wide, top - 11, a(theme[1]));
+            }
+            float x = cx - font.width(title) * big / 2;
+            for (int i = 0; i < title.length(); i++) {
+                String letter = String.valueOf(title.charAt(i));
+                double drop = Math.max(0, Math.min(1, (time - HIT - i * 45) / 220.0));
+                if (drop > 0) {
+                    double wave = time > COUNTED ? Math.sin(time / 130.0 - i * 0.6) * 2 : 0;
+                    graphics.pose().pushMatrix();
+                    graphics.pose().translate(x, (float) (top - (1 - drop * drop) * 60 + wave));
+                    graphics.pose().scale(big, big);
+                    graphics.text(font, letter, 1, -3, a(0xFF1A0A00));
+                    graphics.text(font, letter, 0, -4, a(level == 2 ? COLORS[(int) (time / 120 + i) % COLORS.length] : 0xFFFFFFFF));
+                    graphics.pose().popMatrix();
+                }
+                x += font.width(letter) * big;
+            }
+            if (level == 2 && time > HIT + 400) crown(graphics, cx, top - 20);
+        }
+
+        /** Paper that pops out of the sign and then flutters down. */
+        private void confetti(GuiGraphicsExtractor graphics, long time, int w, int h, int cx, int cy, int count) {
+            for (int i = 0; i < count; i++) {
+                long age = time - HIT - (i % 3 == 0 ? 0 : rand(i, 900));
+                if (age < 0) continue;
+                double t = age / 1000.0;
+                double x, y;
+                if (i % 3 == 0 && t < 2.2) { // the first pop
+                    double angle = rand(seed + i, 628) / 100.0, speed = 90 + rand(seed + i * 3, w / 2);
+                    double slow = 1 - Math.exp(-t * 2.2);
+                    x = cx + Math.cos(angle) * speed * slow;
+                    y = cy + Math.sin(angle) * speed * slow * 0.7 + t * t * 40;
+                } else {
+                    x = rand(seed + i * 5, w) + Math.sin(time / 260.0 + i) * 14;
+                    y = (rand(i * 11, h) + age * (0.05 + i % 5 * 0.012)) % h;
+                }
+                int wide = Math.max(1, (int) Math.abs(Math.sin(time / 120.0 + i) * 5));
+                graphics.fill((int) x, (int) y, (int) x + wide, (int) y + 3, a(COLORS[i % COLORS.length]));
             }
         }
 
@@ -1633,60 +1868,93 @@ public class AuktionMod implements ClientModInitializer {
             long now = System.currentTimeMillis();
             if (now >= endsAt) return;
             long time = now - startedAt;
-            int w = graphics.guiWidth();
-            int h = graphics.guiHeight();
-            double strength = (power() + 1 + level * 2 + boost * 2) * (0.7 + wild * 0.3);
+            // Everything plays inside a small window at the top, the rest of the screen stays free
+            int screenW = graphics.guiWidth(), screenH = graphics.guiHeight();
+            int w = 340, h = 170;
+            float small = (float) Math.min(0.65, Math.min((screenW - 16) / (double) w, screenH * 0.46 / h));
+            int boxW = (int) (w * small), boxH = (int) (h * small), boxX = (screenW - boxW) / 2, boxY = 4;
             var font = Minecraft.getInstance().font;
+            double power = new double[]{0.6, 1, 1.6}[power()] * (0.85 + boost * 0.3);
+            fade = Math.max(0, Math.min(1, Math.min(time / 250.0, (endsAt - now) / 600.0)));
+            int half = Math.min(132, w / 2 - 26);
+            int cx = w / 2;
+            int cy = 88 - (int) ((1 - Math.min(1, (endsAt - now) / 600.0)) * 40);
 
-            // One soft flash that fades out, never a strobe
-            if (is("flash") && time < 700) {
-                int alpha = (int) Math.min(110, (700 - time) / 700.0 * 20 * strength);
-                graphics.fill(0, 0, w, h, (alpha << 24) | 0xFFD700);
+            graphics.fill(boxX - 1, boxY - 1, boxX + boxW + 1, boxY + boxH + 1, a(alpha(THEME[level][0], 200)));
+            graphics.fill(boxX, boxY, boxX + boxW, boxY + boxH, a(0xC00C0818));
+            graphics.enableScissor(boxX, boxY, boxX + boxW, boxY + boxH);
+            graphics.pose().pushMatrix();
+            graphics.pose().translate(boxX, boxY);
+            graphics.pose().scale(small, small);
+            window(graphics, time, w, h, cx, cy, half, power * 0.6, font);
+            graphics.pose().popMatrix();
+            graphics.disableScissor();
+        }
+
+        private void window(GuiGraphicsExtractor graphics, long time, int w, int h, int cx, int cy, int half,
+                double power, net.minecraft.client.gui.Font font) {
+            backdrop(graphics, time, w, h, cx, cy);
+
+            if (time < HIT) { // one huge coin falls out of the sky
+                double part = time / (double) HIT;
+                double y = -40 + (cy + 40) * part * part;
+                for (int k = 1; k < 6; k++) disc(graphics, cx, y - k * 14, 22 - k * 3, 22 - k * 3, alpha(THEME[level][1], 90 - k * 14));
+                coin(graphics, cx, y, 24, time / 60.0);
+                return;
             }
-            if (level >= 1) rays(graphics, time, w, h);
+            long since = time - HIT;
+
             for (int show : shows) {
-                if (show == 0) tsunami(graphics, time, w, h);
-                else if (show == 1) finale(graphics, time, w, h);
-                else if (show == 2) explosion(graphics, time, w, h);
-                else if (show == 3) meteors(graphics, time, w, h);
-                else if (show == 4) tornado(graphics, time, w, h);
-                else disco(graphics, time, w, h);
+                if (show == 0) fountain(graphics, since, w, h, power);
+                else if (show == 1) finale(graphics, since, w, h, power);
+                else if (show == 2) gemStorm(graphics, since, w, h, power);
+                else if (show == 3) meteors(graphics, since, w, h, power);
+                else if (show == 4) vortex(graphics, since, cx, cy + 36, w, power, false);
             }
-            if (is("confetti")) {
-                for (int i = 0; i < Math.min(900, (int) (strength * 45)); i++) {
-                    int x = Math.floorMod(i * 137 + (int) (Math.sin(time / 250.0 + i) * 12), w);
-                    int y = Math.floorMod((int) (time / (4 + i % 5)) + i * 43, h);
-                    graphics.fill(x, y, x + 3, y + 2 + i % 3, COLORS[i % COLORS.length]);
+
+            // The impact: rings and coins blown in every direction
+            if (since < 900) {
+                for (int k = 0; k < 3; k++) {
+                    long age = since - k * 110;
+                    if (age > 0) ring(graphics, cx, cy, age * 0.55, 2, a(alpha(k == 1 ? -1 : THEME[level][0], 230 - age / 3.5)));
+                }
+            }
+            if (since < 1500) {
+                int count = (int) (16 * wild);
+                double t = since / 1000.0;
+                for (int i = 0; i < count; i++) {
+                    double angle = i * 2.39996, speed = 110 + rand(seed + i, 260);
+                    coin(graphics, cx + Math.cos(angle) * speed * t, cy + Math.sin(angle) * speed * t * 0.7 + 260 * t * t,
+                            3 + i % 4, since / 80.0 + i);
                 }
             }
 
-            if (level == 2) legendary(graphics, time, w, h);
+            // Paper goes behind the sign, so the numbers stay easy to read
+            if (is("confetti")) confetti(graphics, time, w, h, cx, cy, (int) Math.min(420, 70 * wild * power * (level + 1)));
+            sign(graphics, time, w, cx, cy, half);
 
-            // Huge bouncing title
-            float scale = 2.8f + level * 0.8f + power() * 0.3f + (float) boost * 0.7f + (float) Math.sin(time / 120.0) * 0.25f;
-            int color = COLORS[(int) (time / 250 % COLORS.length)];
-            graphics.pose().pushMatrix();
-            graphics.pose().translate(w / 2f, h / 3f);
-            scale = Math.min(scale, (w - 12f) / font.width(TIERS[level])); // never wider than the screen
-            graphics.pose().scale(scale, scale);
-            graphics.centeredText(font, TIERS[level], 0, -8, color);
-            graphics.pose().popMatrix();
-            graphics.pose().pushMatrix();
-            graphics.pose().translate(w / 2f, h / 3f + 24);
-            float small = Math.min(1.8f, (w - 8f) / font.width(text));
-            graphics.pose().scale(small, small);
-            graphics.centeredText(font, text, 0, 0, 0xFFFFFFFF);
-            graphics.pose().popMatrix();
-            graphics.pose().pushMatrix();
-            graphics.pose().translate(w / 2f, h / 3f + 56);
-            double counted = Math.floor(amount * Math.min(1, time / 1800.0));
-            float grow = (float) (2.5 + wild * 0.5 + (time < 1800 ? 0 : Math.sin(time / 140.0) * 0.2));
-            graphics.pose().scale(grow, grow);
-            graphics.centeredText(font, "$" + AuktionMod.format(time < 1800 ? counted : amount), 0, 0, 0xFF66FF66);
-            graphics.pose().popMatrix();
-            if (!shows.isEmpty()) {
-                String name = SHOWS[shows.get((int) (time / 1500 % shows.size()))];
-                graphics.centeredText(font, "* " + name + " *", w / 2, 6, COLORS[(int) (time / 300 % COLORS.length)]);
+            if (shows.contains(4)) vortex(graphics, since, cx, cy + 36, w, power, true); // passes under the sign
+            if (shows.contains(5)) thunder(graphics, since, w, cx, cy, half, power);
+
+            // Twinkles around the sign once the number has landed
+            long landed = time - COUNTED;
+            if (landed > 0) {
+                for (int i = 0; i < 16; i++) {
+                    long age = (landed + i * 137L) % 800, round = (landed + i * 137L) / 800;
+                    double x = cx - half - 24 + rand(i * 31 + round, half * 2 + 48);
+                    double y = cy - 58 + rand(i * 17 + round * 7, 118);
+                    sparkle(graphics, x, y, Math.sin(age / 800.0 * Math.PI) * 6, THEME[level][1]);
+                }
+                if (landed < 500) ring(graphics, cx, cy, 60 + landed * 0.45, 1, a(alpha(THEME[level][1], 220 - landed / 2.5)));
+            }
+
+            // One soft flash on impact that fades out, never a strobe
+            if (is("flash") && since < 350) {
+                graphics.fill(0, 0, w, h, alpha(THEME[level][1], (350 - since) / 350.0 * (60 + level * 30)));
+            }
+            if (!shows.isEmpty() && time > COUNTED) {
+                String name = SHOWS[shows.get((int) (time / 1600 % shows.size()))];
+                graphics.centeredText(font, name, cx, cy + 56, a(alpha(THEME[level][1], 220)));
             }
         }
     }
@@ -2082,10 +2350,15 @@ public class AuktionMod implements ClientModInitializer {
         private long newsAt;
         private long lastTick;
         private boolean finished;
+        /** One attack of the Warden. It can catch a few players at once. */
+        private record Strike(double at, int attack, List<Racer> victims) {}
+        private final List<Strike> strikes = new ArrayList<>();
+        private String moveCall = "", heardCall = ""; // big texts, drawn above the name tags
+        private float moveSize = 1;
+        private static final String[] MOVES = {"SONIC BOOM", "GROUND SLAM", "SCULK SPIKES", "SOUL GRAB", "LEAP SMASH"};
         private String boss = "Host";
         private final List<Miss> misses = new ArrayList<>();
         private int missesHeard;
-        private long lastBeat;
 
         /** An anvil that lands next to somebody who gets away. */
         private record Miss(double at, double x, double y) {}
@@ -2115,12 +2388,48 @@ public class AuktionMod implements ClientModInitializer {
                 double arrives = game == 0 ? finishTime(place, count) : outTime(place, count);
                 racers.add(new Racer(name, head(name), place, arrives, random.nextDouble() * Math.PI * 2));
             }
+            if (game == 5) planStrikes(random);
             Collections.shuffle(racers);
             var player = net.minecraft.client.Minecraft.getInstance().player;
             boss = player == null ? "Host" : player.getName().getString();
             misses.clear();
             if (game == 1) planMisses(random);
             if (game == 4) planTnt(random);
+        }
+
+        /** Puts the losers into groups of one to three that go out together. The final stays one on one. */
+        private void planStrikes(Random random) {
+            strikes.clear();
+            List<Racer> out = new ArrayList<>(racers);
+            out.removeIf(r -> r.arrives() > 1);
+            out.sort((a, b) -> Double.compare(a.arrives(), b.arrives()));
+            int[] sizes = {2, 1, 3, 2, 3, 1};
+            int[] group = {1, 2, 3}; // attacks that reach several players
+            int at = 0, turn = random.nextInt(sizes.length), many = random.nextInt(3), single = 0;
+            while (at < out.size()) {
+                int size = Math.min(sizes[turn++ % sizes.length], out.size() - 1 - at); // the last one is alone
+                size = Math.max(1, size);
+                double when = out.get(at + size / 2).arrives();
+                List<Racer> victims = new ArrayList<>();
+                for (int i = at; i < at + size; i++) {
+                    Racer r = out.get(i);
+                    Racer moved = new Racer(r.name(), r.head(), r.place(), when, r.phase());
+                    racers.set(racers.indexOf(r), moved);
+                    victims.add(moved);
+                }
+                at += size;
+                int attack = size > 1 ? group[many++ % 3] : single++ % 2 == 0 ? 0 : 4;
+                strikes.add(new Strike(when, attack, victims));
+            }
+        }
+
+        private static String names(List<Racer> victims) {
+            StringBuilder text = new StringBuilder();
+            for (int i = 0; i < victims.size(); i++) {
+                if (i > 0) text.append(i == victims.size() - 1 ? " and " : ", ");
+                text.append(victims.get(i).name());
+            }
+            return text.toString();
         }
 
         /** Ice boat: the leader and the runner-up fight to the line, the rest trail behind. */
@@ -2445,6 +2754,14 @@ public class AuktionMod implements ClientModInitializer {
             graphics.fill(x + 3, y + 12, x + 25, y + 14, 0x46000000 | team & 0xFFFFFF); // mirrored in the ice
             graphics.fill(x + 5, y + 14, x + 23, y + 15, 0x306E4621);
             graphics.fill(x + 10, y + 15, x + 18, y + 17, 0x28D9A27A);
+            if (moving) {
+                for (int k = 0; k < 14; k++) { // spray thrown up behind
+                    int age = (int) ((elapsed / 4 + k * 23 + (int) (r.phase() * 50)) % 100);
+                    int px = x - age / 3, py = y + 10 - (int) (Math.sin(age / 100.0 * Math.PI) * (k % 5 + 3)) + k % 3;
+                    graphics.fill(px, py, px + 2, py + 2, ((230 - age * 2) << 24) | 0xE8F6FF);
+                }
+                streak(graphics, x - 42, y + 11, x, y + 11, 2, 0x70FFFFFF);
+            }
             big(graphics, r.head(), x + 7, y - 7, 0.8f);
             graphics.fill(x, y + 3, x + 28, y + 5, 0xFF5B3A1A);      // rim
             graphics.fill(x + 1, y + 5, x + 27, y + 7, 0xFFB9854A);  // planks
@@ -2585,27 +2902,44 @@ public class AuktionMod implements ClientModInitializer {
         /** A player's body with outline, shaded armour, belt, hands and shoes. The head is drawn on top by the caller. */
         private void sprite(GuiGraphicsExtractor graphics, int team, int x, int feet, int liftLeft, int liftRight,
                             int armLeft, int armRight) {
-            int edge = 0xFF101018, pants = 0xFF35407A, skin = 0xFFD9A27A;
-            graphics.fill(x - 4, feet - 6, x, feet - liftLeft + 1, edge);
-            graphics.fill(x, feet - 6, x + 4, feet - liftRight + 1, edge);
-            graphics.fill(x - 4, feet - 12, x + 4, feet - 4, edge);
-            graphics.fill(x - 6, feet - 12 + armLeft, x - 3, feet - 4 + armLeft, edge);
-            graphics.fill(x + 3, feet - 12 + armRight, x + 6, feet - 4 + armRight, edge);
-            graphics.fill(x - 3, feet - 5, x - 1, feet - liftLeft, pants);
-            graphics.fill(x + 1, feet - 5, x + 3, feet - liftRight, shade(pants, 0.75));
-            graphics.fill(x - 3, feet - liftLeft - 1, x - 1, feet - liftLeft, 0xFF6B6B78);
-            graphics.fill(x + 1, feet - liftRight - 1, x + 3, feet - liftRight, 0xFF6B6B78);
-            graphics.fill(x - 3, feet - 11, x + 3, feet - 5, team);
-            graphics.fill(x - 3, feet - 11, x - 1, feet - 6, shade(team, 1.3));
-            graphics.fill(x + 2, feet - 11, x + 3, feet - 5, shade(team, 0.65));
-            graphics.fill(x - 1, feet - 10, x + 1, feet - 8, 0xC0FFFFFF); // shine on the chest plate
-            graphics.fill(x - 3, feet - 6, x + 3, feet - 5, 0xFF3A2A14);
-            graphics.fill(x - 1, feet - 6, x + 1, feet - 5, 0xFFFFD700);
-            for (int side = 0; side < 2; side++) {
-                int left = side == 0 ? x - 5 : x + 3, arm = side == 0 ? armLeft : armRight;
-                graphics.fill(left, feet - 11 + arm, left + 2, feet - 8 + arm, shade(team, side == 0 ? 1.15 : 0.8));
-                graphics.fill(left, feet - 8 + arm, left + 2, feet - 5 + arm, side == 0 ? skin : shade(skin, 0.8));
+            // Drawn on a grid twice as fine, so there is room for details
+            graphics.pose().pushMatrix();
+            graphics.pose().translate(x, feet);
+            graphics.pose().scale(0.5f, 0.5f);
+            int ll = liftLeft * 2, lr = liftRight * 2, al = armLeft * 2, ar = armRight * 2;
+            int edge = 0xFF0A0A12, pants = 0xFF35407A, skin = 0xFFD9A27A, boot = 0xFF4A4A58;
+            int light = shade(team, 1.35), dark = shade(team, 0.6);
+            int wave = (int) Math.round(Math.sin(System.currentTimeMillis() / 130.0 + x) * 2);
+            for (int k = 0; k < 8; k++) { // a cape that flutters behind
+                int half = 9 + k / 2, sway = wave * k / 4;
+                graphics.fill(-half + sway - 1, -23 + k * 2, half + sway + 1, -20 + k * 2, edge);
+                graphics.fill(-half + sway, -23 + k * 2, half + sway, -21 + k * 2, k % 2 == 0 ? dark : shade(team, 0.48));
             }
+            for (int side = 0; side < 2; side++) { // legs and boots
+                int lx = side == 0 ? -7 : 1, lift = side == 0 ? ll : lr;
+                graphics.fill(lx - 1, -12, lx + 7, -lift + 2, edge);
+                graphics.fill(lx, -11, lx + 6, -lift, side == 0 ? pants : shade(pants, 0.75));
+                graphics.fill(lx, -11, lx + 1, -lift, shade(pants, 1.3));
+                graphics.fill(lx, -lift - 4, lx + 6, -lift, boot);
+                graphics.fill(lx, -lift - 4, lx + 6, -lift - 3, 0xFF8A8A9C);
+            }
+            graphics.fill(-8, -25, 8, -9, edge); // chest plate
+            graphics.fillGradient(-7, -24, 7, -12, light, dark);
+            graphics.fill(-7, -24, -5, -13, shade(team, 1.6));
+            graphics.fill(-1, -22, 1, -13, dark);
+            graphics.fill(-5, -21, -2, -18, 0xB0FFFFFF);
+            graphics.fill(-7, -12, 7, -10, 0xFF3A2A14);
+            graphics.fill(-2, -13, 2, -9, 0xFFFFD700);
+            graphics.fill(-1, -12, 1, -10, 0xFFFFF4B0);
+            for (int side = 0; side < 2; side++) { // arms with shoulder guards
+                int left = side == 0 ? -12 : 6, arm = side == 0 ? al : ar;
+                graphics.fill(left - 1, -25 + arm, left + 7, -8 + arm, edge);
+                graphics.fill(left, -24 + arm, left + 6, -20 + arm, light);
+                graphics.fill(left, -24 + arm, left + 6, -23 + arm, 0xFFFFFFFF);
+                graphics.fill(left + 1, -20 + arm, left + 5, -14 + arm, side == 0 ? team : dark);
+                graphics.fill(left + 1, -14 + arm, left + 5, -9 + arm, side == 0 ? skin : shade(skin, 0.8));
+            }
+            graphics.pose().popMatrix();
         }
 
         private void figure(GuiGraphicsExtractor graphics, Racer r, int x, int feet, boolean scared, long elapsed) {
@@ -2655,7 +2989,7 @@ public class AuktionMod implements ClientModInitializer {
             return last;
         }
 
-        /** Slow motion look, heartbeats and the special finishing move of each game. */
+        /** Slow motion look and the special finishing move of each game. */
         private void cinema(GuiGraphicsExtractor graphics, double t, long elapsed) {
             Racer last = finisher();
             if (last != null && game != 0 && racers.indexOf(last) >= 0) {
@@ -2693,18 +3027,7 @@ public class AuktionMod implements ClientModInitializer {
             int bar = (int) Math.min(6, (t - slowFrom()) * 400);
             graphics.fill(0, 24, width, 24 + bar, 0xFF000000);
             graphics.fill(0, playBottom() - bar, width, playBottom(), 0xFF000000);
-            int beat = (int) (elapsed % 900);
-            int red = beat < 250 ? 90 - beat / 3 : 10;
-            for (int i = 0; i < 6; i++) {
-                int color = ((red * (6 - i) / 6) << 24) | 0xFF0000;
-                graphics.fill(i * 4, 24, i * 4 + 4, playBottom(), color);
-                graphics.fill(width - i * 4 - 4, 24, width - i * 4, playBottom(), color);
-            }
             graphics.text(font, "SLOW MOTION", 8, playBottom() - 20, elapsed / 250 % 2 == 0 ? 0xFFFFFFFF : 0x90FFFFFF);
-            if (elapsed - lastBeat > 900 || lastBeat > elapsed) {
-                lastBeat = elapsed;
-                sound(SoundEvents.WARDEN_HEARTBEAT, 1f, 1f);
-            }
         }
 
         /** Kill feed, how many are left, the final duel and the photo finish. */
@@ -2787,8 +3110,8 @@ public class AuktionMod implements ClientModInitializer {
 
         /** A round, soft light made of rings. */
         private void glow(GuiGraphicsExtractor graphics, int x, int y, int radius, int rgb, int strength) {
-            for (int k = 4; k >= 1; k--) {
-                oval(graphics, x, y, radius * k / 4, radius * k / 4, (strength / 4 << 24) | rgb);
+            for (int k = 8; k >= 1; k--) {
+                oval(graphics, x, y, radius * k / 8, radius * k / 8, (Math.max(1, strength / 8) << 24) | rgb);
             }
         }
 
@@ -2798,6 +3121,31 @@ public class AuktionMod implements ClientModInitializer {
                 long age = elapsed - b.at();
                 if (age < 0 || age > 1500) continue;
                 int x = b.x(), y = b.y() - 8, team = color(b.racer()) & 0xFFFFFF;
+                if (age < 700) { // a pillar of light marks the spot
+                    int fade = (int) (150 * (1 - age / 700.0)), half = (int) (12 - age / 70);
+                    graphics.fillGradient(x - half, 24, x + half, y + 10, team, (fade << 24) | team);
+                    graphics.fillGradient(x - half / 3 - 1, 24, x + half / 3 + 1, y + 10, 0x00FFFFFF, (fade << 24) | 0xFFFFFF);
+                    glow(graphics, x, y, 30, team, fade);
+                    for (int k = 0; k < 7; k++) { // cracks in the ground
+                        double angle = k * 0.9 + b.x();
+                        double long_ = Math.min(1, age / 140.0) * (14 + k * 5 % 13);
+                        streak(graphics, x, y + 8, x + Math.cos(angle) * long_, y + 8 + Math.sin(angle) * long_ * 0.4,
+                                1, (fade << 24) | 0xFFF0C0);
+                    }
+                }
+                if (age < 800) {
+                    for (int k = 0; k < 14; k++) { // streaks flying out
+                        double angle = k * Math.PI / 7 + 0.2, near = age / 9.0, far = near + 16 * (1 - age / 800.0);
+                        streak(graphics, x + Math.cos(angle) * near, y + Math.sin(angle) * near,
+                                x + Math.cos(angle) * far, y + Math.sin(angle) * far, 1,
+                                ((int) (255 * (1 - age / 800.0)) << 24) | 0xFFFFFF);
+                    }
+                }
+                for (int k = 0; k < 9; k++) { // smoke
+                    double part = age / 1500.0;
+                    int sx = x + (int) (Math.cos(k * 2.1) * (6 + part * 26)), sy = y + 6 - (int) (part * (18 + k * 3));
+                    oval(graphics, sx, sy, (int) (4 + part * 7), (int) (3 + part * 6), ((int) (90 * (1 - part)) << 24) | 0x9090A0);
+                }
                 if (age < 220) glow(graphics, x, y, (int) (14 + age / 6), 0xFFFFFF, (int) (230 - age));
                 if (age < 600) {
                     int alpha = (int) (255 * (1 - age / 600.0));
@@ -2819,6 +3167,117 @@ public class AuktionMod implements ClientModInitializer {
                     graphics.pose().rotate((float) (age / 90.0));
                     big(graphics, b.racer().head(), -8, -8, 1f);
                     graphics.pose().popMatrix();
+                }
+            }
+        }
+
+        /** A line in any direction. */
+        private void streak(GuiGraphicsExtractor graphics, double x0, double y0, double x1, double y1, int thick, int color) {
+            double length = Math.hypot(x1 - x0, y1 - y0);
+            if (length < 1) return;
+            graphics.pose().pushMatrix();
+            graphics.pose().translate((float) x0, (float) y0);
+            graphics.pose().rotate((float) Math.atan2(y1 - y0, x1 - x0));
+            graphics.fill(0, -thick / 2, (int) length + 1, thick - thick / 2, color);
+            graphics.pose().popMatrix();
+        }
+
+        /** Depth and light on top of every game: particles near and far, and a colour of its own. */
+        private void atmosphere(GuiGraphicsExtractor graphics, long elapsed) {
+            int bottom = playBottom(), tall = bottom - 24;
+            int[] tint = {0x3FA8FF, 0xFFB040, 0xFF6A10, 0xFF2040, 0xFFE080, 0x10D8E0};
+            graphics.fillGradient(0, 24, width, 24 + tall / 3, 0x2A000000 | tint[game], tint[game]);
+            graphics.fillGradient(0, bottom - tall / 4, width, bottom, tint[game], 0x22000000 | tint[game]);
+            for (int i = 0; i < 70; i++) {
+                int near = i % 3 + 1; // bigger and faster means closer
+                int rise = (int) (elapsed / (70 / near) + i * 97);
+                int sway = (int) (Math.sin(elapsed / 700.0 + i) * 6 * near);
+                int x = Math.floorMod(i * 149 + sway + (game == 0 ? (int) (-elapsed / (24 / near)) : 0), width);
+                boolean falling = game == 0 || game == 1 || game == 4;
+                int y = 24 + (falling ? Math.floorMod(rise, tall - 4) : tall - 4 - Math.floorMod(rise, tall - 4));
+                int color = game == 0 ? 0xFFFFFF : game == 1 ? 0xE8D8B0 : game == 2 ? (i % 2 == 0 ? 0xFFC040 : 0xFF6A20)
+                        : game == 3 ? 0xFF7040 : game == 4 ? 0xFFFFFF : 0x6FF6FF;
+                graphics.fill(x, y, x + near, y + near, ((60 + near * 45) << 24) | color);
+                if (near == 3) glow(graphics, x + 1, y + 1, 7, color, 56);
+                if (near > 1 && (game == 2 || game == 3 || game == 5)) { // a little tail
+                    graphics.fill(x, y + near, x + 1, y + near + near * 2, (50 << 24) | color);
+                }
+            }
+        }
+
+        /** Lights and details that belong to each game. */
+        private void scenery(GuiGraphicsExtractor graphics, double t, long elapsed) {
+            int bottom = playBottom();
+            if (game == 1 || game == 3) { // floodlights sweeping the arena
+                for (int side = 0; side < 2; side++) {
+                    int from = side == 0 ? 6 : width - 6;
+                    double to = width / 2.0 + Math.sin(elapsed / 900.0 + side * 3) * width / 4;
+                    for (int k = 0; k < 3; k++) {
+                        streak(graphics, from, 26, to, bottom - 40, 22 - k * 7, game == 3 ? 0x12FF5040 : 0x12FFF0C0);
+                    }
+                    glow(graphics, from, 28, 16, game == 3 ? 0xFF6040 : 0xFFF2C0, 160);
+                }
+            }
+            if (game == 0) { // northern lights moving across the sky
+                int[] colors = {0x40FFB0, 0x40C0FF, 0xB060FF};
+                for (int band = 0; band < 3; band++) {
+                    for (int x = 0; x < width; x += 5) {
+                        double wave = Math.sin(x / 40.0 + elapsed / 900.0 + band * 2);
+                        int y = 27 + band * 6 + (int) (wave * 5);
+                        int alpha = (int) (38 + 24 * Math.sin(x / 23.0 - elapsed / 500.0 + band));
+                        graphics.fillGradient(x, y, x + 5, y + 18, (alpha << 24) | colors[band], colors[band]);
+                    }
+                }
+            }
+            if (game == 1) { // craters and settling dust where anvils have hit
+                for (Burst b : bursts) {
+                    int alpha = (int) Math.max(60, 170 - (elapsed - b.at()) / 30);
+                    for (int k = 0; k < 9; k++) {
+                        double angle = k * 0.7 + b.x(), far = 10 + k * 7 % 11;
+                        streak(graphics, b.x() + Math.cos(angle) * 8, b.y() + Math.sin(angle) * 3,
+                                b.x() + Math.cos(angle) * far * 1.6, b.y() + Math.sin(angle) * far * 0.6, 1, alpha << 24 | 0x40301C);
+                    }
+                }
+            }
+            if (game == 3) { // a circle of runes turning under the boss
+                int x = arenaX(), y = arenaY() + 8;
+                glow(graphics, x, y - 26, 62, 0xFF2A30, 80);
+                for (int k = 0; k < 36; k++) {
+                    double angle = k * Math.PI / 18 + elapsed / 1400.0;
+                    int px = x + (int) (Math.cos(angle) * 58), py = y + (int) (Math.sin(angle) * 20);
+                    int size = k % 6 == 0 ? 3 : 1;
+                    graphics.fill(px - size, py - size, px + size, py + size, k % 6 == 0 ? 0xFFFFC040 : 0xB0FF5040);
+                }
+            }
+            if (game == 2) { // lava bubbles that swell and burst
+                int surface = bottom - 14 - (int) (t * 16);
+                for (int i = 0; i < 12; i++) {
+                    long time = elapsed + i * 317L;
+                    int age = (int) (time % 1300);
+                    int x = noise((int) (time / 1300) * 17 + i * 5, width);
+                    if (age < 950) {
+                        int size = 2 + age / 150;
+                        oval(graphics, x, surface + 2, size, size, 0xE0FF9A20);
+                        graphics.fill(x - size / 2, surface + 2 - size / 2, x - size / 2 + 2, surface + 2 - size / 2 + 1, 0xFFFFF2B0);
+                    } else {
+                        for (int k = -2; k <= 2; k++) {
+                            int up = (age - 950) / 14;
+                            graphics.fill(x + k * (3 + up / 2), surface - up + k * k, x + k * (3 + up / 2) + 2,
+                                    surface - up + k * k + 2, 0xFFFFC040);
+                        }
+                    }
+                }
+            }
+            if (game == 2) { // heat from below
+                graphics.fillGradient(0, bottom - 70, width, bottom, 0x00FF5000, 0x50FF7A10);
+                for (int i = 0; i < 5; i++) {
+                    glow(graphics, width * (i * 2 + 1) / 10, bottom - 8, 34 + (int) (Math.sin(elapsed / 500.0 + i) * 5), 0xFF8020, 70);
+                }
+            }
+            if (game == 4) { // a sea of clouds far below
+                for (int i = 0; i < 16; i++) {
+                    int x = Math.floorMod(i * 71 + (int) (elapsed / (40 + i % 3 * 25)), width + 60) - 30;
+                    oval(graphics, x, bottom - 4 - i % 3 * 6, 30, 11, i % 2 == 0 ? 0x50FFFFFF : 0x38FFD8C0);
                 }
             }
         }
@@ -2922,7 +3381,6 @@ public class AuktionMod implements ClientModInitializer {
                 if (impacts <= round) {
                     impacts = round + 1;
                     sound(SoundEvents.FIREWORK_ROCKET_BLAST, 0.5f, 0.7f);
-                    sound(SoundEvents.WARDEN_HEARTBEAT, 0.8f, 1.3f);
                 }
             }
         }
@@ -3305,6 +3763,10 @@ public class AuktionMod implements ClientModInitializer {
                     graphics.pose().rotate((float) (since / 120));
                     big(graphics, r.head(), (int) (-8 * size), (int) (-8 * size), size);
                     graphics.pose().popMatrix();
+                    if (since < 500) { // fireball
+                        glow(graphics, x, y, (int) (16 + since / 14), 0xFF8A20, (int) (255 - since / 2));
+                        oval(graphics, x, y, (int) (12 - since / 45), (int) (10 - since / 55), 0xFFFFF0B0);
+                    }
                     for (int k = 0; k < 10; k++) { // TNT pieces
                         int px = x + (int) (Math.cos(k * 0.63) * since / 25);
                         int py = y + (int) (Math.sin(k * 0.63) * since / 40 + since * since / 9000);
@@ -3336,57 +3798,199 @@ public class AuktionMod implements ClientModInitializer {
             return new int[]{screenX(at[0] * 0.96), screenY(at[1] * 0.96)};
         }
 
-        /** The warden walks from one victim to the next. Returns {x, y, 1 if walking}. */
+        /** The Warden stalks the arena slowly; its attacks reach the victims. Returns {x, y, walking, height}. */
         private double[] wardenAt(double t) {
             double x = arenaX(), y = arenaY(), from = 0.02;
-            List<Racer> victims = new ArrayList<>(racers);
-            victims.removeIf(r -> r.arrives() > 1);
-            victims.sort((a, b) -> Double.compare(a.arrives(), b.arrives()));
-            for (Racer r : victims) {
-                int[] to = hider(r, r.arrives());
-                double side = to[0] > width / 2 ? -34 : 34; // stops beside the victim, not on top
-                if (t < r.arrives()) {
-                    double go = Math.max(0, Math.min(1, (t - from) / Math.max(0.001, r.arrives() - 700 / MILLIS - from)));
-                    go = go * go * (3 - 2 * go);
-                    return new double[]{x + (to[0] + side - x) * go, y + (to[1] - y) * go, go > 0 && go < 1 ? 1 : 0};
+            for (Strike strike : strikes) {
+                double tx = 0, ty = 0;
+                for (Racer r : strike.victims()) {
+                    int[] at = hider(r, strike.at());
+                    tx += at[0];
+                    ty += at[1];
                 }
-                x = to[0] + side;
-                y = to[1];
-                from = r.arrives() + 300 / MILLIS;
+                tx /= strike.victims().size();
+                ty /= strike.victims().size();
+                boolean leap = strike.attack() == 4;
+                double part = leap ? 1 : 0.4;
+                double toX = x + (tx - x) * part + (leap ? (tx > width / 2.0 ? -28 : 28) : 0);
+                double toY = y + (ty - y) * part;
+                if (t < strike.at()) {
+                    if (leap) { // one big jump just before it strikes
+                        double go = Math.max(0, Math.min(1, 1 - (strike.at() - t) * MILLIS / 700));
+                        return new double[]{x + (toX - x) * go, y + (toY - y) * go, 0, Math.sin(go * Math.PI) * 60};
+                    }
+                    double go = Math.max(0, Math.min(1, (t - from) / Math.max(0.001, strike.at() - 900 / MILLIS - from)));
+                    go = go * go * (3 - 2 * go);
+                    return new double[]{x + (toX - x) * go, y + (toY - y) * go, go > 0 && go < 1 ? 1 : 0, 0};
+                }
+                x = toX;
+                y = toY;
+                from = strike.at() + 500 / MILLIS;
             }
-            return new double[]{x, y, 0};
+            return new double[]{x, y, 0, 0};
+        }
+
+        /** What the attacks look like, first charging and then hitting. */
+        private void attacks(GuiGraphicsExtractor graphics, double t, long elapsed, int wx, int wy) {
+            for (Strike strike : strikes) {
+                double left = (strike.at() - t) * MILLIS, since = -left;
+                if (left > 900 || since > 800) continue;
+                int move = strike.attack();
+                double charge = Math.max(0, Math.min(1, 1 - left / 900));
+                if (left > 0) {
+                    glow(graphics, wx, wy - 34, (int) (14 + 26 * charge), 0x40F8FF, (int) (80 + 150 * charge));
+                    for (int k = 0; k < 12; k++) { // energy drawn into its chest
+                        double angle = k * Math.PI / 6 + elapsed / 300.0, far = 60 * (1 - (elapsed / 400.0 + k / 12.0) % 1);
+                        graphics.fill((int) (wx + Math.cos(angle) * far), (int) (wy - 34 + Math.sin(angle) * far * 0.7),
+                                (int) (wx + Math.cos(angle) * far) + 2, (int) (wy - 34 + Math.sin(angle) * far * 0.7) + 2, 0xFF9FFBFF);
+                    }
+                    moveCall = MOVES[move] + "!";
+                    moveSize = (float) (1.4 + charge * 0.5);
+                }
+                if (move == 1 && left <= 0) { // the slam rolls over the floor
+                    double reach = since * 0.45;
+                    int alpha = (int) Math.max(0, 255 - since / 3);
+                    glow(graphics, wx, wy, (int) (30 + since / 6), 0x2CE0E6, alpha);
+                    for (int k = 0; k < 3; k++) {
+                        if (reach - k * 16 > 4) shockwave(graphics, wx, wy, reach - k * 16, (alpha << 24) | (k == 1 ? 0xFFFFFF : 0x2CE0E6));
+                    }
+                }
+                for (Racer r : strike.victims()) {
+                    int[] at = hider(r, t);
+                    int x = at[0], y = at[1];
+                    if (move == 0 && left <= 0 && since < 550) { // rings that fly to the victim
+                        for (int k = 1; k <= 14; k++) {
+                            double part = k / 14.0;
+                            if (part > since / 140) break;
+                            shockwave(graphics, (int) (wx + (x - wx) * part), (int) (wy - 34 + (y - 8 - wy + 34) * part),
+                                    4 + k + since / 60, ((int) Math.max(0, 250 - since / 3) << 24) | 0x8FF6FF);
+                        }
+                        streak(graphics, wx, wy - 34, x, y - 8, 7, ((int) Math.max(0, 180 - since / 3) << 24) | 0x40E8FF);
+                        streak(graphics, wx, wy - 34, x, y - 8, 2, ((int) Math.max(0, 255 - since / 3) << 24) | 0xFFFFFF);
+                    }
+                    if (move == 1 && left <= 0) { // a glowing crack to every victim
+                        double grow = Math.min(1, since / 160);
+                        int alpha = (int) Math.max(0, 255 - since / 3.2);
+                        double px = wx, py = wy;
+                        for (int k = 1; k <= 8 && k / 8.0 <= grow; k++) {
+                            double jag = k == 8 ? 0 : noise(k * 5 + x, 17) - 8;
+                            double nx = wx + (x - wx) * k / 8.0 + jag, ny = wy + (y - wy) * k / 8.0 + jag * 0.5;
+                            streak(graphics, px, py, nx, ny, 5, (alpha / 2 << 24) | 0x20C8D0);
+                            streak(graphics, px, py, nx, ny, 2, (alpha << 24) | 0xE0FFFF);
+                            px = nx;
+                            py = ny;
+                        }
+                    }
+                    if (move == 2) {
+                        if (left > 0) { // the ground turns to sculk under them
+                            oval(graphics, x, y, (int) (6 + 14 * charge), (int) (2 + 5 * charge), 0xD0041418);
+                            shockwave(graphics, x, y, 22 - 12 * charge, ((int) (220 * charge) << 24) | 0x2CE0E6);
+                        } else if (since < 750) { // and spikes shoot up
+                            double up = since < 110 ? since / 110 : 1 - Math.max(0, since - 450) / 300;
+                            glow(graphics, x, y - 8, 26, 0x2CE0E6, (int) (180 * Math.max(0, up)));
+                            for (int k = -3; k <= 3; k++) {
+                                int tall = (int) ((34 - Math.abs(k) * 7) * Math.max(0, up));
+                                for (int row = 0; row < tall; row += 2) {
+                                    int half = Math.max(1, (int) (3.5 * (1 - row / (double) tall)));
+                                    graphics.fill(x + k * 5 - half, y - row - 2, x + k * 5 + half, y - row,
+                                            row > tall * 0.65 ? 0xFFBFFCFF : row > tall * 0.3 ? 0xFF1FA8B8 : 0xFF0B4652);
+                                }
+                            }
+                        }
+                    }
+                    if (move == 3 && since < 600) { // tendrils that reach out and grab
+                        double grow = left > 0 ? charge : 1;
+                        int alpha = left > 0 ? 255 : (int) Math.max(0, 255 - since / 2.4);
+                        for (int arm = -1; arm <= 1; arm += 2) {
+                            double px = wx + arm * 14, py = wy - 40;
+                            for (int k = 1; k <= 18 && k / 18.0 <= grow; k++) {
+                                double part = k / 18.0, bend = Math.sin(part * Math.PI);
+                                double wiggle = Math.sin(part * 9 - elapsed / 90.0 + arm) * 7 * bend;
+                                double nx = wx + arm * 14 + (x - wx - arm * 14) * part + wiggle;
+                                double ny = wy - 40 + (y - 8 - wy + 40) * part - bend * 26 * (arm > 0 ? 1 : 0.5) + wiggle * 0.5;
+                                int thick = Math.max(2, 7 - k / 3);
+                                streak(graphics, px, py, nx, ny, thick, (alpha << 24) | 0x0E4C5A);
+                                streak(graphics, px, py, nx, ny, Math.max(1, thick / 3), (alpha << 24) | 0x5FF0FF);
+                                px = nx;
+                                py = ny;
+                            }
+                        }
+                        if (left <= 0) glow(graphics, x, y - 8, 24, 0x5FF0FF, alpha);
+                    }
+                    if (move == 4 && left <= 0 && since < 600) { // landing on top of them
+                        int alpha = (int) Math.max(0, 255 - since / 2.4);
+                        glow(graphics, x, y, (int) (22 + since / 10), 0x2CE0E6, alpha);
+                        shockwave(graphics, x, y, 8 + since / 5, (alpha << 24) | 0xFFFFFF);
+                        for (int k = 0; k < 14; k++) { // broken floor flying
+                            int px = x + (int) (Math.cos(k * 0.45) * since / 7);
+                            int py = y - (int) (Math.abs(Math.sin(k * 1.7)) * since / 6 - since * since / 3500);
+                            graphics.fill(px, py, px + 4, py + 4, k % 2 == 0 ? 0xFF2A2A34 : 0xFF0E5560);
+                        }
+                    }
+                }
+            }
         }
 
         private void wardenBody(GuiGraphicsExtractor graphics, int x, int feet, long elapsed, boolean walking,
                                 boolean roaring) {
-            int step = walking ? (int) Math.round(Math.sin(elapsed / 140.0) * 4) : 0;
-            int breathe = (int) Math.round(Math.sin(elapsed / 320.0) * 1.5);
-            int y = feet - (roaring ? 2 : 0);
-            oval(graphics, x, feet, 24, 7, 0x90000000);
-            int skin = 0xFF17596A, dark = 0xFF0C303C, glow = 0xFF2CE0E6, bone = 0xFFCFD8C8;
-            graphics.fill(x - 12, y - 16 - Math.max(0, step), x - 3, y - Math.max(0, step), dark);
-            graphics.fill(x + 3, y - 16 - Math.max(0, -step), x + 12, y - Math.max(0, -step), dark);
-            graphics.fill(x - 17, y - 46 + breathe, x + 17, y - 15, skin);
-            for (int k = 0; k < 3; k++) { // ribs around the beating soul
-                graphics.fill(x - 14, y - 40 + k * 7 + breathe, x - 5, y - 37 + k * 7 + breathe, bone);
-                graphics.fill(x + 5, y - 40 + k * 7 + breathe, x + 14, y - 37 + k * 7 + breathe, bone);
+            int step = walking ? (int) Math.round(Math.sin(elapsed / 140.0) * 8) : 0;
+            int breathe = (int) Math.round(Math.sin(elapsed / 320.0) * 3);
+            oval(graphics, x, feet, 26, 8, 0x90000000);
+            glow(graphics, x, feet - 36, 52, 0x18B8C8, 90);
+            graphics.pose().pushMatrix();
+            graphics.pose().translate(x, feet - (roaring ? 3 : 0));
+            graphics.pose().scale(0.55f, 0.55f); // drawn extra detailed, and a bit bigger
+            int edge = 0xFF04141A, skin = 0xFF155262, lit = 0xFF1F7686, dark = 0xFF0A2A36, glow = 0xFF4CF4FA, bone = 0xFFD6E0CC;
+            for (int side = -1; side <= 1; side += 2) { // legs
+                int up = Math.max(0, side < 0 ? step : -step);
+                int left = side < 0 ? -26 : 5;
+                graphics.fill(left - 2, -36, left + 23, -up + 2, edge);
+                graphics.fill(left, -34, left + 21, -up, dark);
+                graphics.fill(left, -34, left + 5, -up, skin);
+                for (int k = 0; k < 3; k++) graphics.fill(left + 2 + k * 7, -up - 4, left + 6 + k * 7, -up, bone);
             }
-            int beat = elapsed % 700 < 180 ? 6 : 4;
-            oval(graphics, x, y - 30 + breathe, beat + 3, beat + 4, 0x502CE0E6);
-            oval(graphics, x, y - 30 + breathe, beat, beat + 1, glow);
-            int arm = roaring ? -16 : step;
-            graphics.fill(x - 26, y - 45 + breathe + arm, x - 17, y - 14 + breathe + arm, skin);
-            graphics.fill(x + 17, y - 45 + breathe - (roaring ? 16 : step), x + 26, y - 14 + breathe - (roaring ? 16 : step), skin);
-            graphics.fill(x - 13, y - 68 + breathe, x + 13, y - 46 + breathe, skin);       // head
-            graphics.fill(x - 9, y - 55 + breathe, x + 9, y - (roaring ? 46 : 50) + breathe, dark);
-            for (int k = -8; k < 8; k += 4) graphics.fill(x + k + 1, y - 55 + breathe, x + k + 3, y - 53 + breathe, bone);
-            int flick = (int) (elapsed / 120 % 2);
-            for (int side = -1; side <= 1; side += 2) { // the "ears"
-                for (int k = 0; k < 4; k++) {
-                    int px = x + side * (15 + k * 4), py = y - 66 + breathe - (k == 3 ? 4 : 0) - flick * (k / 2);
-                    graphics.fill(px - 2, py - 3, px + 3, py + 3, k < 2 ? 0xFF14505C : glow);
+            graphics.fill(-37, -96 + breathe, 37, -30, edge); // body
+            graphics.fillGradient(-35, -94 + breathe, 35, -32, lit, dark);
+            for (int k = 0; k < 26; k++) { // sculk freckles
+                graphics.fill(-32 + noise(k * 7, 62), -90 + breathe + noise(k * 3 + 1, 54), -29 + noise(k * 7, 62),
+                        -87 + breathe + noise(k * 3 + 1, 54), k % 3 == 0 ? 0xFF2FB8C4 : 0xFF07202A);
+            }
+            graphics.fill(-15, -84 + breathe, 15, -40 + breathe, 0xFF041218); // the open chest
+            oval(graphics, 0, -62 + breathe, 13, 17, 0x6030E8F0);
+            oval(graphics, 0, -62 + breathe, 8, 11, glow);
+            oval(graphics, 0, -63 + breathe, 3, 5, 0xFFFFFFFF);
+            for (int k = 0; k < 4; k++) { // ribs that curl around the soul
+                int y = -82 + k * 11 + breathe;
+                for (int side = -1; side <= 1; side += 2) {
+                    graphics.fill(Math.min(side * 29, side * 9), y, Math.max(side * 29, side * 9), y + 5, bone);
+                    graphics.fill(Math.min(side * 9, side * 5), y + 3, Math.max(side * 9, side * 5), y + 9, 0xFFA8B4A0);
                 }
             }
+            for (int side = -1; side <= 1; side += 2) { // long arms with claws
+                int lift = roaring ? -38 : side * step;
+                int left = side < 0 ? -56 : 37;
+                graphics.fill(left - 2, -94 + breathe + lift, left + 21, -26 + breathe + lift, edge);
+                graphics.fillGradient(left, -92 + breathe + lift, left + 19, -28 + breathe + lift, skin, dark);
+                graphics.fill(left, -92 + breathe + lift, left + 4, -30 + breathe + lift, lit);
+                graphics.fill(left + 6, -70 + breathe + lift, left + 12, -64 + breathe + lift, glow);
+                for (int k = 0; k < 3; k++) graphics.fill(left + 1 + k * 7, -28 + breathe + lift, left + 5 + k * 7, -19 + breathe + lift, bone);
+            }
+            graphics.fill(-28, -142 + breathe, 28, -94 + breathe, edge); // head
+            graphics.fillGradient(-26, -140 + breathe, 26, -96 + breathe, lit, skin);
+            graphics.fill(-20, -117 + breathe, 20, -(roaring ? 94 : 102) + breathe, 0xFF03101A);
+            for (int k = -18; k < 18; k += 7) {
+                graphics.fill(k + 1, -117 + breathe, k + 5, -111 + breathe, bone);
+                if (roaring) graphics.fill(k + 3, -101 + breathe, k + 6, -95 + breathe, bone);
+            }
+            int flick = (int) (elapsed / 120 % 2) * 2;
+            for (int side = -1; side <= 1; side += 2) { // the glowing horns
+                for (int k = 0; k < 6; k++) {
+                    int px = side * (30 + k * 7), py = -136 + breathe - (k > 2 ? (k - 2) * 7 : 0) - flick * (k / 3);
+                    graphics.fill(px - 6, py - 7, px + 6, py + 7, edge);
+                    graphics.fill(px - 4, py - 5, px + 4, py + 5, k < 3 ? 0xFF14606E : glow);
+                }
+            }
+            graphics.pose().popMatrix();
         }
 
         private void wardenGame(GuiGraphicsExtractor graphics, double t, long elapsed) {
@@ -3400,7 +4004,8 @@ public class AuktionMod implements ClientModInitializer {
             }
             ancientCity(graphics, bottom, elapsed);
             double[] beast = wardenAt(t);
-            int wx = (int) beast[0], wy = Math.max(108, (int) beast[1] + 14);
+            int wx = (int) beast[0], wy = Math.max(112, (int) beast[1] + 14);
+            int air = (int) beast[3];
             boolean roaring = false;
             Racer hunted = null;
             for (Racer r : racers) {
@@ -3415,12 +4020,10 @@ public class AuktionMod implements ClientModInitializer {
             List<int[]> lights = new ArrayList<>();
             lights.add(new int[]{wx, wy - 36, 92});
             for (int i = 0; i < 4; i++) lights.add(new int[]{lanternX(i), lanternY(i, bottom), 34});
-            double thump = elapsed % 1100 / 700.0; // its heartbeat rolls across the floor
-            if (thump < 1) shockwave(graphics, wx, wy, 20 + thump * 90, ((int) (130 * (1 - thump)) << 24) | 0x2CE0E6);
             for (Racer r : order) {
                 int[] at = hider(r, t);
                 if (!drawn && at[1] > wy) {
-                    wardenBody(graphics, wx, wy, elapsed, beast[2] > 0, roaring);
+                    wardenBody(graphics, wx, wy - air, elapsed, beast[2] > 0, roaring);
                     drawn = true;
                 }
                 double since = (t - r.arrives()) * MILLIS;
@@ -3437,11 +4040,11 @@ public class AuktionMod implements ClientModInitializer {
                     lights.add(new int[]{at[0], at[1] - 4, 16});
                 }
             }
-            if (!drawn) wardenBody(graphics, wx, wy, elapsed, beast[2] > 0, roaring);
+            if (!drawn) wardenBody(graphics, wx, wy - air, elapsed, beast[2] > 0, roaring);
 
             // Darkness everywhere except around the lights. It closes in as the game goes on.
-            double shrink = 1 - 0.3 * t + (elapsed % 1100 < 200 ? -0.08 : 0);
-            int cell = Math.max(CELL, (int) Math.round(CELL * zoom()));
+            double shrink = 1 - 0.3 * t;
+            int cell = Math.max(4, (int) Math.round(4 * zoom()));
             for (int y = 24; y < bottom; y += cell) {
                 int runFrom = 0, runDark = -1;
                 for (int x = 0; x <= width + cell; x += cell) {
@@ -3454,7 +4057,7 @@ public class AuktionMod implements ClientModInitializer {
                             if (Math.abs(dx) < reach && Math.abs(dy) < reach)
                                 lit = Math.max(lit, 1 - Math.sqrt(dx * dx + dy * dy) / reach);
                         }
-                        dark = (int) (176 * (1 - Math.min(1, lit * 2.2))) / 22 * 22;
+                        dark = (int) (176 * (1 - Math.min(1, lit * 2.2))) / 11 * 11;
                     }
                     if (dark != runDark) {
                         if (runDark > 0) graphics.fill(runFrom, y, Math.min(width, x), Math.min(bottom, y + cell), runDark << 24);
@@ -3463,6 +4066,28 @@ public class AuktionMod implements ClientModInitializer {
                     }
                 }
             }
+
+            // Glowing veins, soul fire and shriekers shine through the dark
+            for (int i = 0; i < 9; i++) {
+                double px = noise(i * 13 + 2, width), py = 40 + noise(i * 29 + 5, Math.max(1, bottom - 60));
+                for (int k = 0; k < 7; k++) {
+                    double nx = px + noise(i * 7 + k, 21) - 10, ny = py + noise(i + k * 11, 13) - 6;
+                    streak(graphics, px, py, nx, ny, 1, 0x6030C8D0);
+                    px = nx;
+                    py = ny;
+                }
+            }
+            for (int i = 0; i < 4; i++) {
+                int lx = lanternX(i), ly = lanternY(i, bottom);
+                glow(graphics, lx, ly, 26, 0x30D8E8, 110);
+                for (int k = 0; k < 7; k++) { // soul fire
+                    int age = (int) ((elapsed / 3 + k * 47 + i * 31) % 300);
+                    int px = lx + (int) (Math.sin(age / 40.0 + k) * 4), py = ly - age / 14;
+                    int size = age < 150 ? 3 : 2;
+                    graphics.fill(px, py, px + size, py + size, ((255 - age * 3 / 4) << 24) | (age < 100 ? 0xD0FFFF : 0x30C0E0));
+                }
+            }
+            attacks(graphics, t, elapsed, wx, wy - air);
 
             // Names, floating souls and glowing things stay visible in the dark
             for (Racer r : racers) {
@@ -3479,8 +4104,10 @@ public class AuktionMod implements ClientModInitializer {
                 graphics.fill(x, y, x + 2, y + 2, 0x902CE0E6);
             }
             // Eyes of the beast
-            graphics.fill(wx - 9, wy - 63, wx - 4, wy - 61, 0xFF9FFBFF);
-            graphics.fill(wx + 4, wy - 63, wx + 9, wy - 61, 0xFF9FFBFF);
+            for (int side = -1; side <= 1; side += 2) {
+                glow(graphics, wx + side * 7, wy - air - 70, 8, 0x8FFBFF, 200);
+                graphics.fill(wx + side * 7 - 3, wy - air - 71, wx + side * 7 + 3, wy - air - 69, 0xFFDFFFFF);
+            }
 
             if (hunted != null) {
                 int[] at = hider(hunted, t);
@@ -3490,22 +4117,10 @@ public class AuktionMod implements ClientModInitializer {
                         double part = (elapsed / 500.0 + k / 3.0) % 1;
                         shockwave(graphics, at[0], at[1] - 8, 30 * (1 - part) + 4, ((int) (220 * part) << 24) | 0x2CE0E6);
                     }
-                    huge(graphics, "IT HEARS " + hunted.name() + "...", width / 2, bottom - 12, 1.4f, 0xFF7FF4FA);
+                    String heard = hunted.name();
+                    for (Strike strike : strikes) if (strike.victims().contains(hunted)) heard = names(strike.victims());
+                    heardCall = "IT HEARS " + heard + "...";
                 }
-            }
-            // Sonic boom
-            for (Racer r : racers) {
-                double since = (t - r.arrives()) * MILLIS;
-                if (since < 0 || since > 450) continue;
-                int[] at = hider(r, t);
-                int fromX = wx, fromY = wy - 34;
-                for (int k = 1; k <= 9; k++) {
-                    double part = k / 9.0;
-                    if (part > since / 120) break;
-                    int x = fromX + (int) ((at[0] - fromX) * part), y = fromY + (int) ((at[1] - 8 - fromY) * part);
-                    shockwave(graphics, x, y, 4 + k * 1.6 + since / 60, ((int) (250 - since / 2) << 24) | 0x8FF6FF);
-                }
-                if (since < 50) graphics.fill(0, 24, width, bottom, 0x182CE0E6);
             }
             // Noise meter
             double noise = hunted == null ? 0 : Math.max(0.1, 1 - (hunted.arrives() - t) * MILLIS / 1800);
@@ -3610,7 +4225,7 @@ public class AuktionMod implements ClientModInitializer {
                 double since = (t - r.arrives()) * MILLIS;
                 if (since >= 0 && since < 350) strongest = Math.max(strongest, 1 - since / 350);
             }
-            return (int) Math.round(strongest * 5);
+            return (int) Math.round(strongest * (game == 5 ? 9 : 5)); // the Warden hits hard
         }
 
         private void bubble(GuiGraphicsExtractor graphics, String text, int x, int y) {
@@ -4390,7 +5005,6 @@ public class AuktionMod implements ClientModInitializer {
                 for (Racer r : racers) {
                     double left = (r.arrives() - t) * MILLIS;
                     if (left > 0 && left < 1300 && warned.add(r.name())) {
-                        sound(SoundEvents.WARDEN_HEARTBEAT, 1f, 1.2f);
                         if (game == 5) sound(SoundEvents.WARDEN_ROAR, 0.6f, 1f);
                         if (game == 3) {
                             sound(r.place() % 3 == 0 ? SoundEvents.FIRECHARGE_USE
@@ -4402,8 +5016,14 @@ public class AuktionMod implements ClientModInitializer {
                         int[] spot = where.get(r.name());
                         if (spot != null) bursts.add(new Burst(spot[0], spot[1], elapsed, r));
                         AuktionMod.Sfx.knockout();
-                        say(r.name() + (game == 1 ? " was flattened!" : game == 2 ? " fell into the lava!"
-                                : game == 4 ? " fell through the floor!" : game == 5 ? " was heard by the Warden!" : ATTACKS[r.place() % 3] + boss + "!"), elapsed);
+                        if (game == 5) {
+                            for (Strike strike : strikes) {
+                                if (!strike.victims().contains(r)) continue;
+                                say(names(strike.victims()) + (strike.victims().size() > 1 ? " were" : " was") + " caught by the "
+                                        + MOVES[strike.attack()] + "!", elapsed);
+                            }
+                        } else say(r.name() + (game == 1 ? " was flattened!" : game == 2 ? " fell into the lava!"
+                                : game == 4 ? " fell through the floor!" : ATTACKS[r.place() % 3] + boss + "!"), elapsed);
                         if (game == 1) {
                             sound(SoundEvents.ANVIL_LAND, 0.8f, 0.9f);
                             sound(SoundEvents.STONE_BREAK, 1f, 0.7f);
@@ -4548,21 +5168,26 @@ public class AuktionMod implements ClientModInitializer {
                 stars(graphics, elapsed, height / 2);
                 fireworks(graphics, running - SHOW - 1500);
                 ceremony(graphics, running - SHOW - 1500);
+                graphics.fill(0, height - 30, width, height, 0xFF0A0E1C);
                 return;
             }
             double from = slowFrom();
             double t = running < FAST ? from * running / FAST : Math.min(1, from + (1 - from) * (running - FAST) / SLOW);
             int shake = shake(t);
             camera(t);
+            moveCall = "";
+            heardCall = "";
             graphics.pose().pushMatrix();
             graphics.pose().translate((float) (Math.sin(elapsed / 17.0) * shake), (float) (Math.cos(elapsed / 13.0) * shake));
             aim(graphics);
             zoomed(graphics, () -> {
                 holdTags = true;
                 scene(graphics, t, elapsed);
+                scenery(graphics, t, elapsed);
                 placeTags(graphics, t);
             });
             graphics.pose().popMatrix();
+            atmosphere(graphics, elapsed);
             vignette(graphics);
             graphics.pose().pushMatrix();
             aim(graphics);
@@ -4577,6 +5202,8 @@ public class AuktionMod implements ClientModInitializer {
             slowFrame(graphics, t, elapsed);
             live(graphics, t, elapsed);
             moments(graphics, t, elapsed);
+            if (!moveCall.isEmpty()) huge(graphics, moveCall, width / 2, playBottom() - 30, moveSize, 0xFFBFFCFF);
+            if (!heardCall.isEmpty()) huge(graphics, heardCall, width / 2, playBottom() - 12, heardCall.length() > 34 ? 1f : 1.3f, 0xFF7FF4FA);
             hype(graphics, t, elapsed);
             duelCards(graphics, t, elapsed);
             banner(graphics, Giveaway.GAMES[game] + " - " + ranking.size() + " entries");
@@ -4611,7 +5238,7 @@ public class AuktionMod implements ClientModInitializer {
                     graphics.fill(px, py, px + size, py + size, color);
                 }
             }
-            if (time - lastTick > 520) {
+            if (time < 6200 && time - lastTick > 900) { // a few bangs, then only the pictures
                 lastTick = time;
                 sound(SoundEvents.FIREWORK_ROCKET_BLAST, 0.6f, 0.8f + (float) Math.random() * 0.5f);
             }
@@ -4637,7 +5264,12 @@ public class AuktionMod implements ClientModInitializer {
                 graphics.fill(px, py - size, px + 1, py + size + 1, 0xFFFFFFCC);
             }
             float scale = (float) (2 + Math.max(0, 500 - since) / 150.0 + Math.sin(since / 180.0) * 0.12);
-            huge(graphics, ranking.get(0), x, 34, scale, RAINBOW[(int) (since / 130 % RAINBOW.length)]);
+            int plate = (int) (font.width(ranking.get(0)) * 1.1) + 12;
+            graphics.fill(x - plate - 8, 29, x - plate, 41, 0xFF8A6A10);
+            graphics.fill(x + plate, 29, x + plate + 8, 41, 0xFF8A6A10);
+            graphics.fill(x - plate - 1, 23, x + plate + 1, 45, 0xFFFFD700);
+            graphics.fill(x - plate + 1, 25, x + plate - 1, 43, 0xF0180C30);
+            huge(graphics, ranking.get(0), x, 34, Math.min(scale, 2.2f), RAINBOW[(int) (since / 130 % RAINBOW.length)]);
         }
 
         private void trophy(GuiGraphicsExtractor graphics, int x, int floor, long time) {
@@ -4655,7 +5287,7 @@ public class AuktionMod implements ClientModInitializer {
         }
 
         private void coins(GuiGraphicsExtractor graphics, long time) {
-            for (int i = 0; i < 60; i++) {
+            for (int i = 0; i < 24; i++) {
                 int x = Math.floorMod(i * 173 + 29, width);
                 int y = Math.floorMod((int) (time / (5 + i % 4)) + i * 61, height - 30);
                 int half = 1 + (int) Math.abs(Math.sin(time / 130.0 + i) * 3); // spinning
@@ -4685,6 +5317,67 @@ public class AuktionMod implements ClientModInitializer {
             graphics.pose().popMatrix();
         }
 
+        /** Stage floor, red carpet and a silhouette crowd that cheers. */
+        private void stage(GuiGraphicsExtractor graphics, long time, int mid, int floor, boolean cheer) {
+            for (int i = -1; i <= width / 14; i++) { // the crowd behind the stage
+                int x = i * 14 + Math.floorMod(i * 37, 7);
+                int jump = cheer ? (int) (Math.abs(Math.sin(time / 170.0 + i * 1.7)) * 5) : 0;
+                int y = floor - 16 - Math.floorMod(i * 53, 9) - jump;
+                graphics.fill(x, y, x + 9, y + 9, 0xFF17102E);
+                graphics.fill(x - 2, y + 9, x + 11, floor, 0xFF17102E);
+                if (cheer && i % 3 == 0) {
+                    graphics.fill(x - 3, y + 1, x - 1, y + 11, 0xFF17102E);
+                    graphics.fill(x + 10, y + 1, x + 12, y + 11, 0xFF17102E);
+                }
+            }
+            graphics.fillGradient(0, floor, width, height - 30, 0xFF3A2466, 0xFF0C0818);
+            graphics.fill(0, floor, width, floor + 2, 0xFFFFD700);
+            for (int row = floor + 2; row < height - 30; row++) { // red carpet coming towards you
+                int half = 128 + (row - floor) * 2;
+                graphics.fill(mid - half, row, mid + half, row + 1, 0xFF8E1230);
+                graphics.fill(mid - half, row, mid - half + 3, row + 1, 0xFFE8B422);
+                graphics.fill(mid + half - 3, row, mid + half, row + 1, 0xFFE8B422);
+            }
+            for (int x = 6; x < width; x += 16) { // stage lamps
+                boolean on = (time / 260 + x / 16) % 3 != 0;
+                graphics.fill(x, floor + 3, x + 4, floor + 5, on ? 0xFFFFF2B0 : 0xFF6A5A30);
+            }
+        }
+
+        private void curtains(GuiGraphicsExtractor graphics, long time) {
+            double open = Math.min(1, time / 900.0); // they open when the ceremony starts
+            int edge = Math.max(18, width / 13);
+            int wide = edge + (int) ((width / 2 - edge) * (1 - open * open * (3 - 2 * open)));
+            for (int side = 0; side < 2; side++) {
+                for (int x = 0; x < wide; x += 2) {
+                    int shade = (int) (Math.sin(x / 4.5) * 34);
+                    int color = 0xFF000000 | (128 + shade) << 16 | (14 + shade / 4) << 8 | (38 + shade / 3);
+                    int left = side == 0 ? x : width - x - 2;
+                    graphics.fill(left, 0, left + 2, height - 30, color);
+                }
+                int hem = side == 0 ? wide : width - wide - 2;
+                graphics.fill(hem, 0, hem + 2, height - 30, 0xFFE8B422);
+            }
+            for (int x = 0; x < width; x += 24) { // the valance along the top
+                graphics.fill(x, 0, x + 24, 5, 0xFF8E1230);
+                graphics.fill(x + 3, 5, x + 21, 8, 0xFF8E1230);
+                graphics.fill(x + 7, 8, x + 17, 10, 0xFFE8B422);
+            }
+        }
+
+        /** A shiny podium step with a lit front and darker sides. */
+        private void step(GuiGraphicsExtractor graphics, long time, int x, int top, int floor, int color) {
+            if (floor - top < 3) return;
+            int dark = 0xFF000000 | ((color >> 1) & 0x7F7F7F);
+            int darker = 0xFF000000 | ((color >> 2) & 0x3F3F3F);
+            graphics.fill(x - 40, top, x + 40, floor, darker);
+            graphics.fillGradient(x - 36, top + 3, x + 36, floor, dark, darker);
+            graphics.fill(x - 40, top, x + 40, top + 4, color);
+            graphics.fill(x - 40, top, x + 40, top + 1, 0xFFFFFFFF);
+            int shine = x - 36 + (int) (time / 14 % 130);
+            if (shine < x + 30) graphics.fill(shine, top + 4, shine + 6, floor, 0x30FFFFFF);
+        }
+
         private void ceremony(GuiGraphicsExtractor graphics, long time) {
             int mid = width / 2;
             int floor = height - 76;
@@ -4692,22 +5385,23 @@ public class AuktionMod implements ClientModInitializer {
             if (lastTick > time + 1000) lastTick = 0;
             banner(graphics, champion ? TITLES[game] + "!" : "AND THE WINNER IS...");
             if (champion) {
-                rays(graphics, time, mid, floor - 80, 0x30FFD700);
+                rays(graphics, time, mid, floor - 80, 0x22FFD700);
+                oval(graphics, mid, floor - 80, 74, 62, 0x20FFE066);
                 coins(graphics, time - 3200);
             }
+            stage(graphics, time, mid, floor, champion);
             spotlights(graphics, time, mid, floor);
 
             long[] shows = {3200, 1600, 300};
             int[] offset = {0, -84, 84};
-            int[] tall = {56, 40, 28};
+            int[] tall = {48, 36, 26};
             int[] medals = {0xFFFFD700, 0xFFD8D8E0, 0xFFCD7F32};
             for (int i = 0; i < Math.min(3, ranking.size()); i++) {
                 int x = mid + offset[i];
                 double up = Math.max(0, Math.min(1, (time - shows[i]) / 500.0));
                 int top = floor - (int) (tall[i] * up);
-                graphics.fill(x - 38, top, x + 38, floor, 0xFF222238);
-                graphics.fill(x - 38, top, x + 38, top + 3, medals[i]);
-                if (up > 0.3) huge(graphics, String.valueOf(i + 1), x, top + 14, 2f, medals[i]);
+                step(graphics, time, x, top, floor, medals[i]);
+                if (up > 0.6) huge(graphics, String.valueOf(i + 1), x, top + 15, 2.2f, 0xFFFFFFFF);
                 if (time >= shows[i]) {
                     int hop = i == 0 ? (int) (Math.abs(Math.sin(time / 200.0)) * 6) : 0;
                     if (i == 0) {
@@ -4717,7 +5411,10 @@ public class AuktionMod implements ClientModInitializer {
                         boolean cheer = champion && time / 300 % 2 == i % 2;
                         statue(graphics, TEAM[i], x, top - dance, 2f, cheer ? -6 : 0, champion ? -6 : 0);
                         big(graphics, podium.computeIfAbsent(ranking.get(i), RaceScreen::head), x - 13, top - 44 - dance, 1.6f);
-                        graphics.centeredText(font, ranking.get(i), x, top - 53 - dance, i < winners ? medals[i] : 0xFFFFFFFF);
+                        int wide = font.width(ranking.get(i)) / 2 + 4;
+                        graphics.fill(x - wide, top - 56 - dance, x + wide, top - 45 - dance, 0xD0100820);
+                        graphics.fill(x - wide, top - 46 - dance, x + wide, top - 45 - dance, medals[i]);
+                        graphics.centeredText(font, ranking.get(i), x, top - 54 - dance, i < winners ? medals[i] : 0xFFFFFFFF);
                     }
                 } else {
                     huge(graphics, "?", x, floor - 20, 3f, 0xFF888888);
@@ -4733,6 +5430,9 @@ public class AuktionMod implements ClientModInitializer {
                 graphics.text(font, font.plainSubstrByWidth(line, 74), x + 2, y + 1, i < winners ? 0xFFFFD700 : 0xFFBBBBBB);
             }
 
+            curtains(graphics, time);
+            banner(graphics, champion ? TITLES[game] + "!" : "AND THE WINNER IS...");
+
             // Drum roll, getting faster, before the champion
             if (step == 1 && time >= 300) { step = 2; AuktionMod.Sfx.chord(0); }
             if (step == 2 && time >= 1600) { step = 3; AuktionMod.Sfx.chord(4); }
@@ -4744,7 +5444,7 @@ public class AuktionMod implements ClientModInitializer {
                 }
             }
             if (champion) {
-                confetti(graphics, time, 320);
+                confetti(graphics, time, 130);
                 trophy(graphics, mid - 148, floor, time);
                 trophy(graphics, mid + 148, floor, time);
                 int flash = 220 - (int) ((time - 3200) / 2);
