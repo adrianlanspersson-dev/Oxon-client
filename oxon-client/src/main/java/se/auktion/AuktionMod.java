@@ -28,12 +28,10 @@ import net.minecraft.world.item.Items;
 import java.io.IOException;
 import java.util.Random;
 import net.minecraft.world.item.component.ResolvableProfile;
-import net.minecraft.sounds.SoundEvent;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.input.MouseButtonEvent;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.Properties;
 import java.util.Collections;
 import java.time.Duration;
 import java.nio.charset.StandardCharsets;
@@ -42,8 +40,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpClient;
 import java.net.URLEncoder;
 import java.net.URI;
-import java.io.Writer;
-import java.io.Reader;
 import java.io.InputStreamReader;
 import java.io.BufferedReader;
 import javax.net.ssl.SSLSocketFactory;
@@ -55,6 +51,10 @@ import com.google.gson.JsonElement;
 import java.util.regex.Pattern;
 import java.util.regex.Matcher;
 import java.text.Normalizer;
+import java.util.Properties;
+import java.io.Writer;
+import java.io.Reader;
+import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -127,6 +127,7 @@ public class AuktionMod implements ClientModInitializer {
                     }
                 }));
             }
+            Sfx.tick();
             if (running && System.currentTimeMillis() >= endsAt) finish();
         });
 
@@ -326,9 +327,74 @@ public class AuktionMod implements ClientModInitializer {
             if (alarms < 6 && time - lastAlarm > 330) { // short siren
                 lastAlarm = time;
                 var player = Minecraft.getInstance().player;
-                if (player != null) player.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 0.8f, alarms % 2 == 0 ? 0.6f : 1.2f);
+                if (player != null) {
+                    float pitch = alarms % 2 == 0 ? 0.7f : 1.4f;
+                    player.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 0.9f, pitch);
+                    player.playSound(SoundEvents.AMETHYST_BLOCK_CHIME, 1f, pitch);
+                    if (alarms == 0) player.playSound(SoundEvents.ANVIL_LAND, 0.4f, 0.5f);
+                }
                 alarms++;
             }
+        }
+    }
+
+    /** Little tunes built from game sounds. Notes wait here until it is their turn. */
+    static class Sfx {
+        private record Note(long at, SoundEvent event, float volume, float pitch) {}
+
+        private static final List<Note> notes = new ArrayList<>();
+
+        static void play(int delay, SoundEvent event, float volume, float pitch) {
+            if (notes.size() < 200) notes.add(new Note(System.currentTimeMillis() + delay, event, volume, pitch));
+        }
+
+        /** Pitch for a number of half tones above (or below) the normal one. */
+        private static float tone(int half) {
+            return (float) Math.max(0.5, Math.min(2, Math.pow(2, half / 12.0)));
+        }
+
+        static void tick() {
+            var player = Minecraft.getInstance().player;
+            long now = System.currentTimeMillis();
+            for (var it = notes.iterator(); it.hasNext(); ) {
+                Note note = it.next();
+                if (note.at() > now) continue;
+                if (player != null) player.playSound(note.event(), note.volume(), note.pitch());
+                it.remove();
+            }
+        }
+
+        static void chord(int base) {
+            for (int half : new int[]{base - 5, base - 1, base + 2}) {
+                play(0, SoundEvents.AMETHYST_BLOCK_CHIME, 1f, tone(half));
+                play(0, SoundEvents.EXPERIENCE_ORB_PICKUP, 0.4f, tone(half));
+            }
+        }
+
+        /** Da-da-da-DAAA */
+        static void fanfare(int delay) {
+            int[] when = {0, 130, 260, 420, 620, 760};
+            int[] half = {-5, -1, 2, 7, 2, 7};
+            for (int i = 0; i < when.length; i++) {
+                play(delay + when[i], SoundEvents.EXPERIENCE_ORB_PICKUP, 0.8f, tone(half[i]));
+                play(delay + when[i], SoundEvents.AMETHYST_BLOCK_CHIME, 1f, tone(half[i]));
+            }
+            play(delay + 760, SoundEvents.PLAYER_LEVELUP, 0.7f, 1f);
+        }
+
+        /** A shower of coins. */
+        static void sparkle(int delay, int count) {
+            int[] scale = {-5, -3, -1, 2, 4, 7, 9, 11};
+            for (int i = 0; i < count; i++) {
+                play(delay + i * 70, SoundEvents.EXPERIENCE_ORB_PICKUP, 0.35f,
+                        tone(scale[(int) (Math.random() * scale.length)]));
+            }
+        }
+
+        static void knockout() {
+            play(0, SoundEvents.ANVIL_LAND, 0.25f, 0.6f);
+            play(90, SoundEvents.AMETHYST_BLOCK_CHIME, 0.8f, tone(-2));
+            play(210, SoundEvents.AMETHYST_BLOCK_CHIME, 0.8f, tone(-9));
         }
     }
 
@@ -777,7 +843,7 @@ public class AuktionMod implements ClientModInitializer {
             }
             super.extractRenderState(graphics, mouseX, mouseY, delta);
             paintWidgets(graphics, mouseX, mouseY);
-            graphics.text(font, "v11", 4, height - 12, 0xFFAAAAAA);
+            graphics.text(font, "v12", 4, height - 12, 0xFFAAAAAA);
             if (tab == 3) {
                 drawGiveaway(graphics, mid);
             } else if (tab == 2) {
@@ -813,6 +879,389 @@ public class AuktionMod implements ClientModInitializer {
                 graphics.centeredText(font, result, mid, height - 61, 0xFFFFFF55);
             }
             effects.draw(graphics);
+        }
+    }
+
+    /** Big money effects. Every show picks different effects, and more money means more of everything. */
+    static class Effects {
+        static final String[] POWER = {"Low", "Medium", "INSANE"};
+        private static final int[] COLORS = {0xFFFF5555, 0xFF55FF55, 0xFF55AAFF, 0xFFFFFF55, 0xFFFF55FF, 0xFFFFAA00};
+
+        private final Properties settings = new Properties();
+        private final Path file;
+        private long startedAt, endsAt;
+        private String text = "";
+        private int level;
+        private double boost; // 0 at the tier's minimum, 1 when it reaches the next tier
+        private double amount, wild = 1; // wild grows with the size of the money, not just the tier
+        private final java.util.List<Integer> shows = new java.util.ArrayList<>();
+        private int lastShow = -1;
+        private long seed;
+
+        private static final String[] SHOWS = {"GOLD TSUNAMI", "FIREWORK FINALE", "DIAMOND EXPLOSION",
+                "METEOR JACKPOT", "MONEY TORNADO", "DISCO PARTY"};
+
+        Effects(Path file) {
+            this.file = file;
+            try (Reader in = Files.newBufferedReader(file)) {
+                settings.load(in);
+            } catch (IOException e) {
+                // Nothing saved yet
+            }
+        }
+
+        boolean is(String key) {
+            return Boolean.parseBoolean(settings.getProperty(key, "true"));
+        }
+
+        double number(String key, double fallback) {
+            try {
+                return Double.parseDouble(settings.getProperty(key));
+            } catch (RuntimeException e) {
+                return fallback;
+            }
+        }
+
+        static final String[] TIERS = {"BIG MONEY!", "MEGA MONEY!!", "LEGENDARY!!!"};
+        private static final String[] KEYS = {"minimum", "mega", "legendary"};
+        private static final double[] AMOUNTS = {1e6, 10e6, 100e6};
+
+        double minimum(int tier) {
+            return number(KEYS[tier], AMOUNTS[tier]);
+        }
+
+        void minimum(int tier, double value) {
+            set(KEYS[tier], value);
+        }
+
+        /** The highest tier the amount reaches, or -1 if it is too small for any. */
+        int tier(double amount) {
+            for (int tier = 2; tier >= 0; tier--) {
+                if (minimum(tier) > 0 && amount >= minimum(tier)) return tier; // 0 = off
+            }
+            return -1;
+        }
+
+        int power() {
+            return Math.floorMod((int) number("power", 1), POWER.length);
+        }
+
+        int seconds() {
+            return (int) Math.max(3, Math.min(10, number("seconds", 5)));
+        }
+
+        void set(String key, Object value) {
+            settings.setProperty(key, String.valueOf(value));
+            try (Writer out = Files.newBufferedWriter(file)) {
+                settings.store(out, "Oxon effects");
+            } catch (IOException e) {
+                e.printStackTrace();
+            }
+        }
+
+        /** The amount that counts as 100 % boost: the next higher minimum, or ten times this one. */
+        private double ceiling(int tier, double floor) {
+            for (int next = tier + 1; next < 3; next++) {
+                if (minimum(next) > floor) return minimum(next);
+            }
+            return floor * 10;
+        }
+
+        /** A test amount somewhere between this tier and the next. */
+        double testAmount(int tier) {
+            double floor = minimum(tier) > 0 ? minimum(tier) : AMOUNTS[tier];
+            return floor * Math.pow(ceiling(tier, floor) / floor, Math.random() * 0.99);
+        }
+
+        void start(int tier, double amount, String message) {
+            long now = System.currentTimeMillis();
+            // A small payment never cuts off a bigger show
+            if (now < endsAt && tier < level) return;
+            level = tier;
+            double floor = minimum(tier) > 0 ? minimum(tier) : AMOUNTS[tier];
+            // Logarithmic, so both small and huge steps between minimums feel even
+            boost = Math.max(0, Math.min(1, Math.log(amount / floor) / Math.log(ceiling(tier, floor) / floor)));
+            long percent = Math.round(Math.max(0, amount / floor - 1) * 100);
+            text = message + " (+" + percent + "% over min)";
+            this.amount = amount;
+            // 1 for the smallest big payment, up to 4 for one that is 1000 times bigger
+            wild = 1 + Math.max(0, Math.min(3, Math.log10(Math.max(1, amount / Math.max(1, minimum(0) > 0 ? minimum(0) : AMOUNTS[0])))));
+            startedAt = now;
+            seed = (long) (Math.random() * 100000);
+            endsAt = now + (seconds() + tier * 3) * 1000L + (long) (boost * 3000);
+            choose(tier + 1);
+            var player = Minecraft.getInstance().player;
+            if (!is("sound") || player == null) return;
+            AuktionMod.Sfx.fanfare(0);
+            AuktionMod.Sfx.sparkle(600, (int) (10 * wild));
+            AuktionMod.Sfx.play(0, SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1f);
+            if (tier >= 1) {
+                AuktionMod.Sfx.play(300, SoundEvents.TOTEM_USE, 0.8f, 1f);
+                AuktionMod.Sfx.play(900, SoundEvents.BEACON_ACTIVATE, 1f, 1.2f);
+            }
+            if (tier >= 2) {
+                AuktionMod.Sfx.play(200, SoundEvents.LIGHTNING_BOLT_THUNDER, 0.4f, 1f);
+                AuktionMod.Sfx.play(1200, SoundEvents.ENDER_DRAGON_DEATH, 0.5f, 1.2f);
+                AuktionMod.Sfx.fanfare(1800);
+            }
+            // Each kind of show brings its own noise
+            for (int show : shows) {
+                for (int i = 0; i < 6; i++) {
+                    int when = 500 + i * 550 + show * 40;
+                    if (show == 1) AuktionMod.Sfx.play(when, SoundEvents.FIREWORK_ROCKET_BLAST, 0.8f, 0.8f + i * 0.08f);
+                    if (show == 2) AuktionMod.Sfx.play(when, SoundEvents.AMETHYST_BLOCK_CHIME, 1f, 0.8f + i * 0.2f);
+                    if (show == 3) AuktionMod.Sfx.play(when, SoundEvents.FIRECHARGE_USE, 0.6f, 0.7f + i * 0.08f);
+                    if (show == 4) AuktionMod.Sfx.play(when, SoundEvents.FIREWORK_ROCKET_LAUNCH, 0.8f, 0.6f + i * 0.2f);
+                    if (show == 5) AuktionMod.Sfx.play(when, SoundEvents.FIREWORK_ROCKET_TWINKLE, 0.7f, 1f);
+                }
+            }
+        }
+
+        /** Picks which shows to run: one for BIG, two for MEGA, three for LEGENDARY. */
+        private void choose(int count) {
+            String[] needs = {"gold", "fireworks", "gold", "fireworks", "gold", "confetti"};
+            java.util.List<Integer> possible = new java.util.ArrayList<>();
+            for (int i = 0; i < SHOWS.length; i++) if (is(needs[i])) possible.add(i);
+            java.util.Collections.shuffle(possible);
+            // Never start with the same one twice in a row
+            if (possible.size() > 1 && possible.get(0) == lastShow) java.util.Collections.swap(possible, 0, 1);
+            shows.clear();
+            shows.addAll(possible.subList(0, Math.min(count, possible.size())));
+            if (!shows.isEmpty()) lastShow = shows.get(0);
+        }
+
+        private static void item(GuiGraphicsExtractor graphics, ItemStack stack, double x, double y, float scale) {
+            graphics.pose().pushMatrix();
+            graphics.pose().translate((float) x, (float) y);
+            graphics.pose().scale(scale, scale);
+            graphics.item(stack, -8, -8);
+            graphics.pose().popMatrix();
+        }
+
+        private static void ring(GuiGraphicsExtractor graphics, double cx, double cy, double radius, int color) {
+            for (int k = 0; k < 72; k++) {
+                int px = (int) (cx + Math.cos(k * Math.PI / 36) * radius);
+                int py = (int) (cy + Math.sin(k * Math.PI / 36) * radius);
+                graphics.fill(px - 1, py - 1, px + 2, py + 2, color);
+            }
+        }
+
+        private void tsunami(GuiGraphicsExtractor graphics, long time, int w, int h) {
+            double rise = Math.min(1, time / 1500.0);
+            int tall = (int) (h * (0.1 + 0.05 * wild) * rise);
+            for (int x = 0; x < w; x += 4) {
+                int wave = (int) (Math.sin(x / 22.0 + time / 180.0) * 8 + Math.sin(x / 9.0 - time / 130.0) * 3);
+                graphics.fill(x, h - tall + wave, x + 4, h, 0xB0F5B80B);
+                graphics.fill(x, h - tall + wave, x + 4, h - tall + wave + 3, 0xFFFFF0A0);
+            }
+            ItemStack gold = new ItemStack(Items.GOLD_INGOT), block = new ItemStack(Items.GOLD_BLOCK);
+            for (int i = 0; i < (int) (18 * wild); i++) {
+                double x = Math.floorMod(i * 97 + seed + time / 9, w);
+                double y = h - tall - 6 + Math.sin(time / 200.0 + i) * 14;
+                item(graphics, i % 4 == 0 ? block : gold, x, y, 1.2f + i % 3 * 0.3f);
+            }
+        }
+
+        private void finale(GuiGraphicsExtractor graphics, long time, int w, int h) {
+            for (int burst = 0; burst < (int) (6 * wild); burst++) {
+                long age = (time + burst * 397L) % 1300;
+                long round = (time + burst * 397L) / 1300;
+                int cx = (int) Math.floorMod(seed + round * 131 + burst * 89, (long) w);
+                int cy = (int) Math.floorMod(round * 71 + burst * 53, (long) h * 2 / 3) + 20;
+                double radius = (50 + burst % 4 * 22) * Math.sin(age / 1300.0 * Math.PI / 2);
+                int color = COLORS[(int) ((round + burst) % COLORS.length)];
+                int size = age < 800 ? 3 : 1;
+                for (int k = 0; k < 28; k++) {
+                    for (int tail = 0; tail < 3; tail++) {
+                        double r = radius * (1 - tail * 0.13);
+                        int px = cx + (int) (Math.cos(k * Math.PI / 14) * r);
+                        int py = cy + (int) (Math.sin(k * Math.PI / 14) * r + age * age / 60000.0);
+                        graphics.fill(px, py, px + size, py + size, tail == 0 ? 0xFFFFFFFF : color);
+                    }
+                }
+            }
+        }
+
+        private void explosion(GuiGraphicsExtractor graphics, long time, int w, int h) {
+            ItemStack[] gems = {new ItemStack(Items.DIAMOND), new ItemStack(Items.EMERALD),
+                    new ItemStack(Items.DIAMOND_BLOCK), new ItemStack(Items.NETHERITE_INGOT)};
+            for (int wave = 0; wave < 3; wave++) {
+                long age = (time + wave * 600L) % 1800;
+                ring(graphics, w / 2.0, h / 3.0, age / 4.0, ((int) (220 * (1 - age / 1800.0)) << 24) | 0x55FFFF);
+                for (int i = 0; i < (int) (14 * wild); i++) {
+                    double angle = i * 2.39996 + wave + seed;
+                    double speed = 0.12 + (i % 5) * 0.035;
+                    double x = w / 2.0 + Math.cos(angle) * speed * age;
+                    double y = h / 3.0 + Math.sin(angle) * speed * age + age * age / 16000.0;
+                    if (x > -10 && x < w + 10 && y < h + 10) item(graphics, gems[i % 4], x, y, 1f + i % 4 * 0.35f);
+                }
+            }
+        }
+
+        private void meteors(GuiGraphicsExtractor graphics, long time, int w, int h) {
+            ItemStack[] loot = {new ItemStack(Items.GOLD_BLOCK), new ItemStack(Items.NETHER_STAR),
+                    new ItemStack(Items.EMERALD_BLOCK)};
+            for (int i = 0; i < (int) (7 * wild); i++) {
+                long age = (time + i * 293L) % 1100;
+                long round = (time + i * 293L) / 1100;
+                int land = (int) Math.floorMod(seed + round * 211 + i * 157, (long) w);
+                if (age < 800) {
+                    double part = age / 800.0;
+                    double x = land - (1 - part) * 120, y = -20 + part * (h - 20);
+                    for (int k = 8; k >= 1; k--) {
+                        int size = 10 - k;
+                        int px = (int) (x - k * 5), py = (int) (y - k * 8);
+                        graphics.fill(px - size, py - size, px + size, py + size, k < 4 ? 0xD0FFB020 : 0x80FF3A0A);
+                    }
+                    item(graphics, loot[i % 3], x, y, 2f);
+                } else { // impact
+                    double hit = (age - 800) / 300.0;
+                    ring(graphics, land, h - 30, 8 + hit * 40, ((int) (255 * (1 - hit)) << 24) | 0xFFAA20);
+                    for (int k = 0; k < 10; k++) {
+                        int px = land + (int) (Math.cos(Math.PI * k / 9) * hit * 50);
+                        int py = h - 30 - (int) (Math.sin(Math.PI * k / 9) * hit * 40);
+                        graphics.fill(px, py, px + 4, py + 4, 0xFFFFD040);
+                    }
+                }
+            }
+        }
+
+        private void tornado(GuiGraphicsExtractor graphics, long time, int w, int h) {
+            ItemStack[] money = {new ItemStack(Items.EMERALD), new ItemStack(Items.GOLD_INGOT), new ItemStack(Items.PAPER)};
+            int count = (int) (40 * wild);
+            for (int side = 0; side < 2; side++) {
+                double middle = (side == 0 ? w * 0.18 : w * 0.82) + Math.sin(time / 500.0 + side * 3) * w * 0.07;
+                for (int i = 0; i < count / 2; i++) {
+                    double part = i / (count / 2.0);
+                    double angle = time / 140.0 + i * 0.9;
+                    double x = middle + Math.cos(angle) * (10 + part * 60);
+                    double y = h - 20 - part * (h - 40) + Math.sin(angle) * 8;
+                    item(graphics, money[i % 3], x, y, 0.8f + (float) part * 0.9f);
+                }
+            }
+        }
+
+        private void disco(GuiGraphicsExtractor graphics, long time, int w, int h) {
+            for (int i = 0; i < (int) (4 + wild * 2); i++) {
+                graphics.pose().pushMatrix();
+                graphics.pose().translate(i % 2 == 0 ? 0 : w, i % 4 < 2 ? 0 : h);
+                graphics.pose().rotate((float) Math.atan2((i % 4 < 2 ? 1 : -1) * (0.5 + 0.4 * Math.sin(time / 420.0 + i)),
+                        i % 2 == 0 ? 1 : -1));
+                graphics.fill(0, -3, w + h, 3, 0x50000000 | (COLORS[i % COLORS.length] & 0xFFFFFF));
+                graphics.fill(0, -1, w + h, 1, 0xA0FFFFFF);
+                graphics.pose().popMatrix();
+            }
+            // Dance floor and balloons
+            for (int x = 0; x < w; x += 20) {
+                int color = COLORS[Math.floorMod(x / 20 + (int) (time / 400), COLORS.length)] & 0xFFFFFF;
+                graphics.fill(x, h - 12, x + 19, h, 0x90000000 | color);
+            }
+            for (int i = 0; i < (int) (8 * wild); i++) {
+                int x = Math.floorMod((int) (i * 83 + seed + Math.sin(time / 300.0 + i) * 14), w);
+                int y = h - Math.floorMod((int) (time / (7 + i % 4)) + i * 59, h + 40);
+                int color = COLORS[i % COLORS.length];
+                graphics.fill(x - 5, y - 6, x + 5, y + 6, color);
+                graphics.fill(x - 7, y - 3, x + 7, y + 3, color);
+                graphics.fill(x - 3, y - 4, x - 1, y - 1, 0xC0FFFFFF);
+                graphics.fill(x, y + 6, x + 1, y + 18, 0xA0FFFFFF);
+            }
+        }
+
+        /** Slowly turning beams of light behind the title, for MEGA and LEGENDARY. */
+        private void rays(GuiGraphicsExtractor graphics, long time, int w, int h) {
+            int count = level * 10 + (int) (boost * 8);
+            for (int i = 0; i < count; i++) {
+                int color = level == 2 ? COLORS[i % COLORS.length] : 0xFFFFD700;
+                graphics.pose().pushMatrix();
+                graphics.pose().translate(w / 2f, h / 3f);
+                graphics.pose().rotate((float) (i * Math.PI * 2 / count + time / 1500.0));
+                graphics.fill(30, -3, w, 3, 0x38000000 | (color & 0xFFFFFF));
+                graphics.pose().popMatrix();
+            }
+        }
+
+        /** Giant items circling the title, and a glowing rainbow border, only for LEGENDARY. */
+        private void legendary(GuiGraphicsExtractor graphics, long time, int w, int h) {
+            int color = COLORS[(int) (time / 500 % COLORS.length)] & 0xFFFFFF;
+            for (int i = 0; i < 6; i++) {
+                int alpha = (120 - i * 20) << 24;
+                graphics.fill(i * 3, i * 3, w - i * 3, i * 3 + 3, alpha | color);
+                graphics.fill(i * 3, h - i * 3 - 3, w - i * 3, h - i * 3, alpha | color);
+                graphics.fill(i * 3, i * 3 + 3, i * 3 + 3, h - i * 3 - 3, alpha | color);
+                graphics.fill(w - i * 3 - 3, i * 3 + 3, w - i * 3, h - i * 3 - 3, alpha | color);
+            }
+            ItemStack[] trophies = {new ItemStack(Items.NETHER_STAR), new ItemStack(Items.TOTEM_OF_UNDYING),
+                    new ItemStack(Items.DIAMOND_BLOCK), new ItemStack(Items.DRAGON_HEAD)};
+            for (int i = 0; i < 8; i++) {
+                double angle = time / 700.0 + i * Math.PI / 4;
+                graphics.pose().pushMatrix();
+                graphics.pose().translate((float) (w / 2 + Math.cos(angle) * w / 3 - 20),
+                        (float) (h / 3 + Math.sin(angle) * h / 4 - 20));
+                graphics.pose().scale(2.5f, 2.5f);
+                graphics.item(trophies[i % 4], 0, 0);
+                graphics.pose().popMatrix();
+            }
+        }
+
+        void draw(GuiGraphicsExtractor graphics) {
+            long now = System.currentTimeMillis();
+            if (now >= endsAt) return;
+            long time = now - startedAt;
+            int w = graphics.guiWidth();
+            int h = graphics.guiHeight();
+            double strength = (power() + 1 + level * 2 + boost * 2) * (0.7 + wild * 0.3);
+            var font = Minecraft.getInstance().font;
+
+            // One soft flash that fades out, never a strobe
+            if (is("flash") && time < 700) {
+                int alpha = (int) Math.min(110, (700 - time) / 700.0 * 20 * strength);
+                graphics.fill(0, 0, w, h, (alpha << 24) | 0xFFD700);
+            }
+            if (level >= 1) rays(graphics, time, w, h);
+            for (int show : shows) {
+                if (show == 0) tsunami(graphics, time, w, h);
+                else if (show == 1) finale(graphics, time, w, h);
+                else if (show == 2) explosion(graphics, time, w, h);
+                else if (show == 3) meteors(graphics, time, w, h);
+                else if (show == 4) tornado(graphics, time, w, h);
+                else disco(graphics, time, w, h);
+            }
+            if (is("confetti")) {
+                for (int i = 0; i < Math.min(900, (int) (strength * 45)); i++) {
+                    int x = Math.floorMod(i * 137 + (int) (Math.sin(time / 250.0 + i) * 12), w);
+                    int y = Math.floorMod((int) (time / (4 + i % 5)) + i * 43, h);
+                    graphics.fill(x, y, x + 3, y + 2 + i % 3, COLORS[i % COLORS.length]);
+                }
+            }
+
+            if (level == 2) legendary(graphics, time, w, h);
+
+            // Huge bouncing title
+            float scale = 2.8f + level * 0.8f + power() * 0.3f + (float) boost * 0.7f + (float) Math.sin(time / 120.0) * 0.25f;
+            int color = COLORS[(int) (time / 250 % COLORS.length)];
+            graphics.pose().pushMatrix();
+            graphics.pose().translate(w / 2f, h / 3f);
+            scale = Math.min(scale, (w - 12f) / font.width(TIERS[level])); // never wider than the screen
+            graphics.pose().scale(scale, scale);
+            graphics.centeredText(font, TIERS[level], 0, -8, color);
+            graphics.pose().popMatrix();
+            graphics.pose().pushMatrix();
+            graphics.pose().translate(w / 2f, h / 3f + 24);
+            float small = Math.min(1.8f, (w - 8f) / font.width(text));
+            graphics.pose().scale(small, small);
+            graphics.centeredText(font, text, 0, 0, 0xFFFFFFFF);
+            graphics.pose().popMatrix();
+            graphics.pose().pushMatrix();
+            graphics.pose().translate(w / 2f, h / 3f + 56);
+            double counted = Math.floor(amount * Math.min(1, time / 1800.0));
+            float grow = (float) (2.5 + wild * 0.5 + (time < 1800 ? 0 : Math.sin(time / 140.0) * 0.2));
+            graphics.pose().scale(grow, grow);
+            graphics.centeredText(font, "$" + AuktionMod.format(time < 1800 ? counted : amount), 0, 0, 0xFF66FF66);
+            graphics.pose().popMatrix();
+            if (!shows.isEmpty()) {
+                String name = SHOWS[shows.get((int) (time / 1500 % shows.size()))];
+                graphics.centeredText(font, "* " + name + " *", w / 2, 6, COLORS[(int) (time / 300 % COLORS.length)]);
+            }
         }
     }
 
@@ -986,7 +1435,8 @@ public class AuktionMod implements ClientModInitializer {
             String[] parts = text.trim().split("\\s+");
             if (parts.length != 2 || !parts[0].equalsIgnoreCase(get("word"))) return;
             String ign = parts[1];
-            if (!ign.matches("[A-Za-z0-9_]{3,16}")) return;
+            // Java names, or Bedrock names that start with a dot
+            if (!ign.matches("[A-Za-z0-9_]{3,16}|\\.[A-Za-z0-9_]{2,16}")) return;
             // The same Minecraft name can only be in once
             if (entries.values().stream().noneMatch(ign::equalsIgnoreCase)) entries.put(user, ign);
         }
@@ -1214,6 +1664,7 @@ public class AuktionMod implements ClientModInitializer {
 
         static ItemStack head(String name) {
             ItemStack head = new ItemStack(Items.PLAYER_HEAD);
+            if (name.startsWith(".")) return head; // Bedrock skins can't be looked up by name
             head.set(DataComponents.PROFILE, ResolvableProfile.createUnresolved(name));
             return head;
         }
@@ -2182,7 +2633,7 @@ public class AuktionMod implements ClientModInitializer {
                 if (!finished && position(order.get(0), t) >= 1) {
                     finished = true;
                     say(first + " crosses the finish line!", elapsed);
-                    sound(SoundEvents.PLAYER_LEVELUP, 1f, 1f);
+                    AuktionMod.Sfx.fanfare(0);
                     sound(SoundEvents.FIREWORK_ROCKET_TWINKLE, 1f, 1f);
                 }
             } else {
@@ -2197,6 +2648,7 @@ public class AuktionMod implements ClientModInitializer {
                     }
                     if (t >= r.arrives() && !gone.contains(r.name())) {
                         gone.add(r.name());
+                        AuktionMod.Sfx.knockout();
                         say(r.name() + (game == 1 ? " was flattened!" : game == 2 ? " fell into the lava!" : ATTACKS[r.place() % 3] + boss + "!"), elapsed);
                         if (game == 1) {
                             sound(SoundEvents.ANVIL_LAND, 0.8f, 0.9f);
@@ -2419,8 +2871,8 @@ public class AuktionMod implements ClientModInitializer {
             }
 
             // Drum roll, getting faster, before the champion
-            if (step == 1 && time >= 300) { step = 2; sound(SoundEvents.FIREWORK_ROCKET_BLAST, 1f, 0.8f); }
-            if (step == 2 && time >= 1600) { step = 3; sound(SoundEvents.FIREWORK_ROCKET_BLAST, 1f, 1f); }
+            if (step == 1 && time >= 300) { step = 2; AuktionMod.Sfx.chord(0); }
+            if (step == 2 && time >= 1600) { step = 3; AuktionMod.Sfx.chord(4); }
             if (time > 1900 && !champion) {
                 int tick = (int) Math.pow((time - 1900) / 130.0, 1.5);
                 if (tick > beeps - 4) {
@@ -2437,6 +2889,8 @@ public class AuktionMod implements ClientModInitializer {
                 if (step == 3) {
                     step = 4;
                     sound(SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1f);
+                    AuktionMod.Sfx.fanfare(150);
+                    AuktionMod.Sfx.sparkle(900, 16);
                     sound(SoundEvents.TOTEM_USE, 0.8f, 1f);
                     announce();
                 }
