@@ -1004,7 +1004,7 @@ public class AuktionMod implements ClientModInitializer {
                 graphics.item(new ItemStack(Items.NETHER_STAR), left + 8, top + 10);
                 graphics.text(font, "OXON", left + 30, top + 10, 0xFFFFD700);
                 graphics.text(font, "CLIENT", left + 30, top + 20, 0xFFB0B0C8);
-                graphics.text(font, "v35", left + 100 - font.width("v18"), top + 20, 0xFF6A6A88);
+                graphics.text(font, "v36", left + 100 - font.width("v18"), top + 20, 0xFF6A6A88);
                 graphics.fill(left + 8, top + 34, left + 97, top + 35, soft(accent, 0x60));
                 profile(graphics, left + 8, top + 164, accent);
                 // Page title
@@ -1185,7 +1185,7 @@ public class AuktionMod implements ClientModInitializer {
             super.extractRenderState(graphics, mouseX, mouseY, delta);
             paintWidgets(graphics, mouseX, mouseY);
             if (sidebar) badges(graphics);
-            if (!sidebar) graphics.text(font, "v35", cx - 144, bottom - 20, 0xFF8A8AA6);
+            if (!sidebar) graphics.text(font, "v36", cx - 144, bottom - 20, 0xFF8A8AA6);
             if (tab == 3) {
                 drawGiveaway(graphics);
             } else if (tab == 2) {
@@ -2436,17 +2436,22 @@ public class AuktionMod implements ClientModInitializer {
 
     /** Ice boat, anvil drop or lava rising. The placing is drawn before the game starts. */
     static class RaceScreen extends Screen {
-        static final double MILLIS = 50000;
+        static final double MILLIS = 97000;
+
+        /** Moves a late moment so it stays the same number of seconds before the end. */
+        private static double late(double at) {
+            return 1 - (1 - at) * 50000 / MILLIS;
+        }
         private static final double PACE = MILLIS / 18000; // keeps wobbles and pacing at the same speed
         // The show runs longer than MILLIS: the end is played in slow motion
         private double slowFrom() {
-            return racing() ? 0.76 : 0.82; // the boats must still be racing when it starts
+            return 1 - (racing() ? 12000 : 9000) / MILLIS; // the boats must still be racing when it starts
         }
         private boolean racing() {
             return game == 0 || game == 11;
         }
 
-        private static final long FAST = 42000, SLOW = 18000, SHOW = FAST + SLOW, HOLD = 3200; // the winner is shown big before the podium
+        private static final long FAST = 88000, SLOW = 18000, SHOW = FAST + SLOW, HOLD = 3200; // the winner is shown big before the podium
         private long duelAt = -1, photoAt = -1;
         private int lastAlive = -1;
         private static final int INTRO = 4500; // title and 3, 2, 1 before the race
@@ -2556,17 +2561,17 @@ public class AuktionMod implements ClientModInitializer {
 
         /** Ice boat: the leader and the runner-up fight to the line, the rest trail behind. */
         private double finishTime(int place, int count) {
-            if (place < winners) return 0.955 + 0.035 * place / Math.max(1, winners);
-            if (winners == 1 && place == 1) return 0.975;
-            return 1.06 + 0.25 * place / Math.max(1, count);
+            if (place < winners) return late(0.955 + 0.035 * place / Math.max(1, winners));
+            if (winners == 1 && place == 1) return late(0.975);
+            return late(1.06 + 0.25 * place / Math.max(1, count));
         }
 
         /** Elimination games: everybody else goes out early enough to leave a long final between two. */
         private double outTime(int place, int count) {
             if (place < winners) return 2; // winners never go out
             int losers = count - winners, order = count - 1 - place;
-            if (order == losers - 1) return 0.955;
-            return 0.10 + 0.70 * (order + 0.5) / (losers - 1); // spread over the whole game
+            if (order == losers - 1) return late(0.955);
+            return late(0.765) * (order + 1) / (losers - 1); // evenly spread, and the 1v1 stays as long as before
         }
 
         static ItemStack head(String name) {
@@ -2913,7 +2918,7 @@ public class AuktionMod implements ClientModInitializer {
         private void iceRace(GuiGraphicsExtractor graphics, double t, long elapsed) {
             int top = 24, bottom = playBottom(), view = bottom - top, half = trackHalf();
             int start = top + 46;
-            double length = view * 9.5, lead = 0;
+            double length = view * 18, lead = 0;
             for (Racer r : racers) lead = Math.max(lead, position(r, t));
             // The camera follows the leader and stops when the finish is in view
             double camera = Math.max(0, Math.min(start + lead * length - (top + view * 0.62),
@@ -2941,7 +2946,7 @@ public class AuktionMod implements ClientModInitializer {
                 graphics.fill(c + half / 3, y, c + half / 3 + 3, y + 3, 0x40FFFFFF);
                 if (stripe < 20) graphics.fill(c - 1, y, c + 1, y + 3, 0x90FFFFFF);
             }
-            double[] ramps = {0.09, 0.2, 0.31, 0.43, 0.54, 0.66, 0.77, 0.88};
+            double[] ramps = {0.05, 0.1, 0.16, 0.21, 0.27, 0.33, 0.39, 0.45, 0.51, 0.57, 0.63, 0.69, 0.75, 0.81, 0.87, 0.93};
             for (double ramp : ramps) {
                 int y = (int) (start + ramp * length - camera);
                 if (y < top - 40 || y > bottom + 20) continue;
@@ -3193,7 +3198,7 @@ public class AuktionMod implements ClientModInitializer {
         /** The slow motion frame belongs to the screen, so the camera does not move it. */
         private void slowFrame(GuiGraphicsExtractor graphics, double t, long elapsed) {
             if (t <= slowFrom() || t >= 1) return;
-            int bar = (int) Math.min(6, (t - slowFrom()) * 400);
+            int bar = (int) Math.min(6, (t - slowFrom()) * MILLIS / 125);
             graphics.fill(0, 24, width, 24 + bar, 0xFF000000);
             graphics.fill(0, playBottom() - bar, width, playBottom(), 0xFF000000);
             graphics.text(font, "SLOW MOTION", 8, playBottom() - 20, elapsed / 250 % 2 == 0 ? 0xFFFFFFFF : 0x90FFFFFF);
@@ -4008,7 +4013,7 @@ public class AuktionMod implements ClientModInitializer {
             List<Racer> two = new ArrayList<>();
             if (winners != 1 || racers.size() < 2 || t >= 1) return two;
             for (Racer r : racers) {
-                if (racing() ? t > 0.62 && r.place() < 2 : !gone.contains(r.name())) two.add(r);
+                if (racing() ? t > late(0.62) && r.place() < 2 : !gone.contains(r.name())) two.add(r);
             }
             if (two.size() != 2) two.clear();
             two.sort((a, b) -> a.name().compareTo(b.name()));
@@ -4324,7 +4329,7 @@ public class AuktionMod implements ClientModInitializer {
 
         // ------------------------------------------------------- TNT Run
 
-        private static final int TICKS = 156;
+        private static final int TICKS = 300;
         private int REBUILD = 15; // ticks until a block comes back
         private int COLUMNS = 24, ROWS = 12; // the TNT floor grows with the players
         private int[][][] path;                       // [racer][tick] = {column, row}
@@ -4559,7 +4564,7 @@ public class AuktionMod implements ClientModInitializer {
                     }
                     runner(graphics, r, x, y - (int) p[2], since > -1100, elapsed);
                     if (p[2] > 16) graphics.text(font, "whoa!", x + 7, y - (int) p[2] - 24, 0xFFFFFF55);
-                    tag(graphics, r.name(), x, y + 2, 54, r.place() < winners && t > 0.96 ? 0xFFFFD700 : 0xFFFFFFFF);
+                    tag(graphics, r.name(), x, y + 2, 54, r.place() < winners && t > late(0.96) ? 0xFFFFD700 : 0xFFFFFFFF);
                 } else if (since < 1100) { // spinning all the way down into the lava
                     double part = since / 1100;
                     double fy = y - 8 - Math.sin(Math.min(1, part * 3) * Math.PI) * 14 + part * part * (bottom - 20 - y + 8);
@@ -4601,7 +4606,7 @@ public class AuktionMod implements ClientModInitializer {
                     }
                 }
             }
-            if (t > 0.6 && t < 0.69) huge(graphics, "SUDDEN DEATH!", width / 2, bottom - 36, 2f, elapsed / 140 % 2 == 0 ? 0xFFFF4020 : 0xFFFFE060);
+            if (t > 0.6 && t < 0.645) huge(graphics, "SUDDEN DEATH!", width / 2, bottom - 36, 2f, elapsed / 140 % 2 == 0 ? 0xFFFF4020 : 0xFFFFE060);
             int percent = total == 0 ? 100 : standing * 100 / total;
             graphics.text(font, "FLOOR", 8, 30, 0xFFFFE0A0);
             graphics.fill(8, 40, 70, 45, 0xC0000000);
@@ -4925,7 +4930,7 @@ public class AuktionMod implements ClientModInitializer {
                 int[] at = hider(r, t);
                 double since = (t - r.arrives()) * MILLIS;
                 tag(graphics, r.name(), at[0], at[1] + 2, 60, since >= 0 ? 0xFF5FA8B0
-                        : r.place() < winners && t > 0.96 ? 0xFFFFD700 : 0xFFFFFFFF);
+                        : r.place() < winners && t > late(0.96) ? 0xFFFFD700 : 0xFFFFFFFF);
                 soul(graphics, at[0], at[1], since);
                 if (since < 0 && since > -900) bubble(graphics, "shh...", at[0], at[1] - 40);
             }
@@ -5089,7 +5094,7 @@ public class AuktionMod implements ClientModInitializer {
                 if (out < 0) {
                     int dance = p[3] > 0 ? 0 : (int) (Math.abs(Math.sin(elapsed / 140.0 + r.phase())) * 4);
                     runner(graphics, r, x, y - dance, dropped, elapsed);
-                    tag(graphics, r.name(), x, y + 2, 54, r.place() < winners && t > 0.96 ? 0xFFFFD700 : 0xFFFFFFFF);
+                    tag(graphics, r.name(), x, y + 2, 54, r.place() < winners && t > late(0.96) ? 0xFFFFD700 : 0xFFFFFFFF);
                 } else if (out < 700) {
                     falling(graphics, r, x, y, out);
                 }
@@ -5192,7 +5197,7 @@ public class AuktionMod implements ClientModInitializer {
                 double since = (t - r.arrives()) * MILLIS;
                 if (since < 0) {
                     runner(graphics, r, at[0], at[1], since > -900, elapsed);
-                    tag(graphics, r.name(), at[0], at[1] + 2, 54, r.place() < winners && t > 0.96 ? 0xFFFFD700 : 0xFFFFFFFF);
+                    tag(graphics, r.name(), at[0], at[1] + 2, 54, r.place() < winners && t > late(0.96) ? 0xFFFFD700 : 0xFFFFFFFF);
                 } else {
                     oval(graphics, at[0], at[1], 11, 4, 0x8020FF60); // the scorch mark they left
                     tag(graphics, r.name(), at[0], at[1] + 2, 54, 0xFF70FF90);
@@ -5313,7 +5318,7 @@ public class AuktionMod implements ClientModInitializer {
                     }
                     graphics.fill(x - 17, y + 1, x + 17, y + 2, 0xFF5A3A1A);
                     runner(graphics, r, x, y + 1, since > -900, elapsed);
-                    tag(graphics, r.name(), x, y + 8, 50, r.place() < winners && t > 0.96 ? 0xFFFFD700 : 0xFFFFFFFF);
+                    tag(graphics, r.name(), x, y + 8, 50, r.place() < winners && t > late(0.96) ? 0xFFFFD700 : 0xFFFFFFFF);
                 } else {
                     for (int k = 0; k < 5; k++) { // broken planks drifting
                         int px = x + (int) (Math.cos(k * 1.3) * Math.min(22, 6 + since / 40));
@@ -5445,7 +5450,7 @@ public class AuktionMod implements ClientModInitializer {
                         graphics.fill(sx - 7, y - 26, sx + 7, y - 21, 0xFF18181C);
                     }
                     runner(graphics, r, x, y, since > -700, elapsed);
-                    tag(graphics, r.name(), x, y + 2, 54, r.place() < winners && t > 0.96 ? 0xFFFFD700 : 0xFFFFFFFF);
+                    tag(graphics, r.name(), x, y + 2, 54, r.place() < winners && t > late(0.96) ? 0xFFFFD700 : 0xFFFFFFFF);
                 } else if (since < 900) {
                     double part = since / 900;
                     float scale = (float) (1 - part * 0.8);
@@ -5602,7 +5607,7 @@ public class AuktionMod implements ClientModInitializer {
 
         private void elytraRace(GuiGraphicsExtractor graphics, double t, long elapsed) {
             int top = 40, bottom = playBottom();
-            double length = width * 6.5, lead = 0;
+            double length = width * 12.5, lead = 0;
             for (Racer r : racers) lead = Math.max(lead, position(r, t));
             double camera = Math.max(0, Math.min(30 + lead * length - width * 0.62, 30 + length - width * 0.74));
             graphics.fillGradient(0, 24, width, bottom, 0xFF2A5AD0, 0xFFFFC080);
@@ -5618,7 +5623,7 @@ public class AuktionMod implements ClientModInitializer {
             }
             int lane = Math.min(24, (bottom - top - 8) / Math.max(1, racers.size()));
             int first = top + (bottom - top - lane * racers.size()) / 2;
-            double[] rings = {0.08, 0.17, 0.26, 0.35, 0.44, 0.53, 0.62, 0.71, 0.8, 0.89};
+            double[] rings = {0.04, 0.09, 0.14, 0.19, 0.24, 0.29, 0.34, 0.39, 0.44, 0.49, 0.54, 0.59, 0.64, 0.69, 0.74, 0.79, 0.84, 0.89, 0.94};
             for (double ring : rings) { // golden rings to fly through
                 int x = (int) (30 + ring * length - camera) + 14;
                 if (x < -20 || x > width + 20) continue;
@@ -5645,7 +5650,7 @@ public class AuktionMod implements ClientModInitializer {
                 boolean boosting = false;
                 for (double ring : rings) {
                     double past = position(r, t) - ring;
-                    if (past >= 0 && past < 0.018) boosting = true;
+                    if (past >= 0 && past < 0.009) boosting = true;
                 }
                 int team = color(r);
                 if (moving) {
@@ -5870,7 +5875,7 @@ public class AuktionMod implements ClientModInitializer {
             int speak = (int) (elapsed / 2600);
             if (finalists(t).isEmpty() && t > 0.04 && t < 0.97 && (t < 0.6 || t > 0.84 || (t > 0.69 && t < 0.75)) && elapsed % 2600 < 1500)
                 bubble(graphics, TAUNTS[speak % TAUNTS.length], bx + 72, by - 50);
-            if (t > 0.6 && t < 0.68) huge(graphics, "THE BOSS IS ENRAGED!", width / 2, 52, 1.6f, 0xFFFF3333);
+            if (t > 0.6 && t < 0.64) huge(graphics, "THE BOSS IS ENRAGED!", width / 2, 52, 1.6f, 0xFFFF3333);
         }
 
         // --------------------------------------------- Lava: extra show
@@ -6061,7 +6066,7 @@ public class AuktionMod implements ClientModInitializer {
 
         /** Anvils that miss. They only land where nobody who is still alive is standing. */
         private void planMisses(Random random) {
-            for (double at = 0.07; at < 0.96 && !racers.isEmpty(); at += (at > 0.36 && at < 0.46) || (at > 0.64 && at < 0.74) ? 0.006 / PACE : 0.028 / PACE) {
+            for (double at = 0.07; at < late(0.96) && !racers.isEmpty(); at += (at > 0.36 && at < 0.46) || (at > 0.64 && at < 0.74) ? 0.006 / PACE : 0.028 / PACE) {
                 Racer chased = racers.get(random.nextInt(racers.size()));
                 double[] spot = run(chased, at - 0.045);
                 boolean clear = true;
@@ -6118,7 +6123,7 @@ public class AuktionMod implements ClientModInitializer {
                     y -= dive;
                     if (dive > 6) graphics.text(font, "dodge!", x + 7, y - 22, 0xFF66FFFF);
                     runner(graphics, r, x, y, since > -1100, elapsed);
-                    tag(graphics, r.name(), x, y + 2, 60, r.place() < winners && t > 0.96 ? 0xFFFFD700 : 0xFFFFFFFF);
+                    tag(graphics, r.name(), x, y + 2, 60, r.place() < winners && t > late(0.96) ? 0xFFFFD700 : 0xFFFFFFFF);
                 } else {
                     oval(graphics, x, y, 11, 4, color(r));
                     anvil(graphics, x, y - 11);
@@ -6386,7 +6391,7 @@ public class AuktionMod implements ClientModInitializer {
                 double since = (t - r.arrives()) * MILLIS;
                 if (since < 0) {
                     runner(graphics, r, x, y, since > -900, elapsed);
-                    tag(graphics, r.name(), x, y + 2, 60, r.place() < winners && t > 0.96 ? 0xFFFFD700 : 0xFFFFFFFF);
+                    tag(graphics, r.name(), x, y + 2, 60, r.place() < winners && t > late(0.96) ? 0xFFFFD700 : 0xFFFFFFFF);
                 } else {
                     if (since < 700) { // thrown through the air
                         double part = since / 700;
@@ -6551,7 +6556,7 @@ public class AuktionMod implements ClientModInitializer {
                     }
                     climber(graphics, r, px[i], py[i], air, since > -1100, elapsed);
                     tag(graphics, r.name(), px[i], py[i] + 9, lane() + 16,
-                            r.place() < winners && t > 0.96 ? 0xFFFFD700 : 0xFFFFFFFF);
+                            r.place() < winners && t > late(0.96) ? 0xFFFFD700 : 0xFFFFFFFF);
                 } else {
                     // Missed the jump: fly off the ledge, spin and fall into the lava
                     double[] at = leap(r, i, r.arrives());
@@ -6613,7 +6618,7 @@ public class AuktionMod implements ClientModInitializer {
                         px[i], py[i] - 38);
             }
             graphics.text(font, "HEIGHT " + (int) (t * JUMPS * 4) + "m", 11, 30, 0xFFFFE066);
-            if ((t > 0.3 && t < 0.36) || (t > 0.55 && t < 0.61)) huge(graphics, "LAVA SURGE!", width / 2, 70, 2f, 0xFFFFB02A);
+            if ((t > 0.3 && t < 0.33) || (t > 0.55 && t < 0.58)) huge(graphics, "LAVA SURGE!", width / 2, 70, 2f, 0xFFFFB02A);
             int pulse = (int) (t * (60 + 40 * Math.sin(elapsed / 160.0)));
             if (pulse > 0) graphics.fillGradient(0, bottom - 26, width, bottom, 0x00FF2000, (pulse << 24) | 0xFF2000);
         }
@@ -6625,8 +6630,8 @@ public class AuktionMod implements ClientModInitializer {
 
         private double position(Racer r, double t) {
             double progress = t / r.arrives();
-            if (r.place() < 2 && t > 0.6 && progress < 1) { // the top two keep passing each other
-                double part = (t - 0.6) / (r.arrives() - 0.6);
+            if (r.place() < 2 && t > late(0.6) && progress < 1) { // the top two keep passing each other
+                double part = (t - late(0.6)) / (r.arrives() - late(0.6));
                 progress += 0.015 * Math.sin(t * 55 * PACE + r.place() * Math.PI) * Math.sin(Math.PI * part);
             }
             return progress >= 1 ? 1 : Math.max(0, Math.min(0.99,
@@ -6757,7 +6762,7 @@ public class AuktionMod implements ClientModInitializer {
             if (!news.isEmpty() && elapsed - newsAt < 2500) graphics.centeredText(font, news, width / 2, height - 52, 0xFFFFE066);
             if (racing()) podiumChips(graphics, t);
             else graphics.centeredText(font, status, width / 2, height - 41, 0xFFFFFFFF);
-            if (t > 0.75 && t < 1) {
+            if (t > late(0.75) && t < 1) {
                 int color = elapsed / 300 % 2 == 0 ? 0xFFFF3333 : 0x80FF3333;
                 graphics.fill(0, 24, width, 26, color);
                 graphics.fill(0, 24, 2, playBottom(), color);
